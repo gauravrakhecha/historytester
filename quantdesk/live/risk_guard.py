@@ -15,8 +15,27 @@ _IST = ZoneInfo("Asia/Kolkata")
 VALID_EXECUTION_MODES = frozenset({"alert_only", "sandbox", "live"})
 
 
-def _today_ist_str() -> str:
-    return datetime.now(_IST).strftime("%Y-%m-%d")
+def _today_ist_str(now: datetime | None = None) -> str:
+    moment = now.astimezone(_IST) if now is not None else datetime.now(_IST)
+    return moment.strftime("%Y-%m-%d")
+
+
+def roll_trading_day(state: LiveRiskState, now: datetime | None = None) -> bool:
+    """Reset per-day counters when the IST trading date changes.
+
+    ``trades_today`` and ``daily_pnl`` are session counters. Without this roll they
+    keep yesterday's loss and fill count and the circuit breaker never re-opens.
+    Returns True when a new day was started.
+    """
+    today = _today_ist_str(now)
+    if str(state.date_str or "") == today:
+        return False
+    state.date_str = today
+    state.trades_today = 0
+    state.daily_pnl = 0.0
+    state.last_signal_bar_ts = ""
+    state.last_order_monotonic = 0.0
+    return True
 
 
 @dataclass
@@ -58,6 +77,7 @@ def evaluate_pretrade_risk(
     state: LiveRiskState,
     now_mono: float | None = None,
     is_exit: bool = False,
+    now: datetime | None = None,
 ) -> RiskDecision:
     """Evaluate whether a strategy signal may proceed to alerting/order placement.
 
@@ -70,6 +90,8 @@ def evaluate_pretrade_risk(
        (bypassed when ``is_exit=True`` so open positions can still close).
     6. Inter-order ``cooldown_seconds``.
     """
+    roll_trading_day(state, now)
+
     act = str(action or "HOLD").strip().upper()
     if act == "HOLD":
         return RiskDecision(False, "No signal (HOLD)")

@@ -35,6 +35,32 @@ class OpenAlgoClientError(ValueError):
     """Raised on invalid OpenAlgo client arguments or order parameters."""
 
 
+def _position_rows(body: dict[str, Any] | None) -> list | None:
+    """Position/trade rows, or None when the payload is not a usable book."""
+    if not isinstance(body, dict) or body.get("status") == "error":
+        return None
+    data = body.get("data", None)
+    if isinstance(data, list):
+        return data
+    if isinstance(data, dict):
+        for key in ("positions", "trades", "data"):
+            nested = data.get(key)
+            if isinstance(nested, list):
+                return nested
+    return None
+
+
+def _position_qty(row: dict[str, Any]) -> int:
+    for key in ("quantity", "netqty", "net_quantity", "qty", "netQty"):
+        if key not in row or row[key] in (None, ""):
+            continue
+        try:
+            return int(float(row[key]))
+        except (TypeError, ValueError):
+            continue
+    return 0
+
+
 def _empty_bars_frame() -> pd.DataFrame:
     df = pd.DataFrame(columns=_OHLCV_COLS)
     df.index = pd.DatetimeIndex([], name="Timestamp")
@@ -238,12 +264,83 @@ class OpenAlgoClient:
 
         return self._post_json("/api/v1/placeorder", payload)
 
-    def close_position(self, strategy: str = "QuantDesk") -> dict[str, Any]:
-        """Close all open positions tagged with ``strategy``."""
-        return self._post_json(
-            "/api/v1/closeposition",
-            {"apikey": self.api_key, "strategy": _clean_str(strategy) or "QuantDesk"},
-        )
+    def close_position(
+        self,
+        strategy: str = "QuantDesk",
+        symbol: str | None = None,
+        exchange: str | None = None,
+        product: str | None = None,
+    ) -> dict[str, Any]:
+        """Close the open position in ``symbol`` only.
+
+        ``POST /api/v1/closeposition`` squares off every open position on the
+        account (``strategy`` is only a label). This method never calls it.
+        It reads the position book and sends one offsetting MARKET order for
+        the matching symbol (and product, when both sides name one).
+        """
+        clean_symbol = _clean_str(symbol)
+        if not clean_symbol:
+            raise OpenAlgoClientError(
+                "symbol is required to close a position; refusing to flatten every open position"
+            )
+        if not _clean_str(exchange):
+            raise OpenAlgoClientError("exchange is required to close a single symbol")
+
+        book = self.positionbook()
+        rows = _position_rows(book)
+        if rows is None:
+            return {
+                "status": "error",
+                "error": "Could not read broker positions; no close order was sent.",
+                "closed": 0,
+                "symbol": clean_symbol.upper(),
+            }
+
+        clean_exchange = normalize_openalgo_exchange(exchange)
+        clean_product = _clean_str(product).upper()
+        orders: list[dict[str, Any]] = []
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            row_sym = _clean_str(row.get("symbol") or row.get("tradingsymbol")).upper()
+            if row_sym != clean_symbol.upper():
+                continue
+            row_ex = _clean_str(row.get("exchange")).upper()
+            if row_ex:
+                if normalize_openalgo_exchange(row_ex) != clean_exchange and row_ex != clean_exchange:
+                    continue
+            row_prod = _clean_str(row.get("product")).upper()
+            if clean_product and row_prod and row_prod != clean_product:
+                continue
+            qty = _position_qty(row)
+            if qty == 0:
+                continue
+            action = "SELL" if qty > 0 else "BUY"
+            orders.append(
+                self.place_order(
+                    symbol=clean_symbol,
+                    exchange=exchange,
+                    action=action,
+                    quantity=abs(qty),
+                    product=row_prod or clean_product or "MIS",
+                    pricetype="MARKET",
+                    strategy=strategy,
+                )
+            )
+
+        failed = [o for o in orders if isinstance(o, dict) and o.get("status") == "error"]
+        if orders and len(failed) == len(orders):
+            status = "error"
+        else:
+            status = "success"
+        return {
+            "status": status,
+            "closed": len(orders) - len(failed),
+            "orders": orders,
+            "symbol": clean_symbol.upper(),
+            "message": "No open position for this symbol" if not orders else "Closed symbol position",
+            "error": failed[0].get("error") if failed and status == "error" else None,
+        }
 
     def cancel_all_orders(self, strategy: str = "QuantDesk") -> dict[str, Any]:
         """Cancel all pending orders tagged with ``strategy``."""

@@ -546,7 +546,7 @@ def test_top_up_entry_overwrites_provisional_bar_and_updates_log(tmp_path, monke
 
     with sqlite3.connect(db_path) as conn:
         logs = conn.execute("SELECT start_date, end_date, file_path FROM downloads_log WHERE symbol='TCS'").fetchall()
-    assert len(logs) == 2
+    assert len(logs) == 1  # top-up updates the existing row instead of inserting another
     assert logs[-1][0] == "2024-05-07"
     assert logs[-1][1] == "2024-05-13"
 
@@ -744,7 +744,10 @@ def test_data_hub_page_apptest_catalog_zip_and_status(tmp_path, monkeypatch):
     assert len(at.dataframe) >= 1
 
     # Select symbol to populate ZIP download bytes
-    at.multiselect(key="hub_selected_symbols").set_value(["RELIANCE"]).run()
+    picker = at.multiselect(key="hub_selected_datasets")
+    reliance = [opt for opt in picker.options if "RELIANCE" in opt and "OpenAlgo" in opt]
+    assert reliance, picker.options
+    picker.set_value(reliance).run()
     assert not at.exception
 
     # Verify Status KPIs rendered cleanly

@@ -37,6 +37,7 @@ from quantdesk.risk.sizing import (
     fixed_value_qty,
     half_kelly_fraction,
     kelly_fraction,
+    kelly_qty,
     percent_equity_qty,
     risk_pct_qty,
 )
@@ -71,6 +72,7 @@ def _namespace() -> dict:
         # v7.8 Task 3 pt.3 — breakeven stop + adaptive Kelly sizing helpers
         "breakeven_stop": _breakeven_stop,
         "kelly_fraction": kelly_fraction, "half_kelly_fraction": half_kelly_fraction,
+        "kelly_qty": kelly_qty,
     }
 
 

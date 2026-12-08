@@ -33,6 +33,7 @@ from quantdesk.data.corporate_actions import (
     fetch_corporate_actions_upstox,
 )
 from quantdesk.core.logging import get_logger
+from quantdesk.data.loader import normalize_timestamps
 
 log = get_logger("brokers.downloader")
 
@@ -121,6 +122,37 @@ async def fetch_chunk_async(session, sem, broker, row, interval, start_dt, end_d
     raise ChunkDownloadError(start_dt, end_dt, attempts=attempts, last_error=last_err)
 
 
+def _month_end(day):
+    """Last calendar day of ``day``'s month."""
+    if day.month == 12:
+        first_next = day.replace(year=day.year + 1, month=1, day=1)
+    else:
+        first_next = day.replace(month=day.month + 1, day=1)
+    return first_next - timedelta(days=1)
+
+
+def iter_download_chunks(start_date, end_date, interval: str):
+    """Inclusive ``(start, end)`` chunks that respect broker window limits.
+
+    Upstox 1-minute history must stay inside one calendar month. Coarser
+    intervals are capped at 365 inclusive days (a ``+ 365 days`` span is 366
+    days and is rejected as "more than one year"). Chunks abut but do not
+    overlap, so a boundary candle is not requested twice.
+    """
+    label = str(interval or "")
+    minute = label in ("1 Minute", "1minute", "1m", "1min")
+    curr = start_date
+    chunks = []
+    while curr <= end_date:
+        if minute:
+            nxt = min(end_date, _month_end(curr))
+        else:
+            nxt = min(end_date, curr + timedelta(days=364))
+        chunks.append((curr, nxt))
+        curr = nxt + timedelta(days=1)
+    return chunks
+
+
 async def download_long_range_async(
     broker,
     row,
@@ -137,13 +169,8 @@ async def download_long_range_async(
     chunks that failed all retries. Failed chunks are logged and surfaced — never
     silently swallowed.
     """
-    delta = timedelta(days=30) if interval == "1 Minute" else timedelta(days=365)
-    tasks, chunks = [], []
-    curr = start_date
-    while curr <= end_date:
-        nxt = min(curr + delta, end_date)
-        chunks.append((curr, nxt))
-        curr = nxt + timedelta(days=1)
+    tasks = []
+    chunks = iter_download_chunks(start_date, end_date, interval)
 
     dfs = []
     temp_files = []  # PyArrow RAM protection
@@ -202,7 +229,10 @@ async def download_long_range_async(
             )
         return DownloadResult(pd.DataFrame(), failed_ranges, start_date, end_date)
 
-    final_df.drop_duplicates(subset=["Timestamp"], keep="first", inplace=True)
+    if "Timestamp" in final_df.columns:
+        final_df["Timestamp"] = normalize_timestamps(final_df["Timestamp"])
+        final_df = final_df.dropna(subset=["Timestamp"])
+    final_df.drop_duplicates(subset=["Timestamp"], keep="last", inplace=True)
     final_df.sort_values("Timestamp", inplace=True)
 
     if apply_corp_actions and broker == "Upstox":

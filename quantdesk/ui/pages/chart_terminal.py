@@ -243,6 +243,13 @@ def _render_quick_tweaks(
             key="ct_segment",
             help="Real India statutory charges applied inside the backtest simulation.",
         )
+        preset = st.selectbox(
+            "Brokerage preset",
+            india.PRESET_LABELS,
+            index=0,
+            key="ct_broker_preset",
+            help="Zerodha or Upstox brokerage, including Upstox delivery DP.",
+        )
 
         rp1, rp2, rp3 = st.columns(3)
         sl_enabled = rm.mode == "Static % Stop Loss / Take Profit"
@@ -500,6 +507,7 @@ def render(ctx) -> None:
                 params = settings_repo.backtest_params()
                 init_cash = float(params["initial_capital"])
 
+                preset = st.session_state.get("ct_broker_preset", "Zerodha")
                 stats, _ = engine.run_single(
                     df,
                     compiled_code,
@@ -508,6 +516,7 @@ def render(ctx) -> None:
                     params["margin"],
                     segment=segment,
                     slippage=params["slippage"],
+                    preset=preset,
                 )
 
                 strat_instance = stats["_strategy"]
@@ -520,7 +529,7 @@ def render(ctx) -> None:
 
                 out_df = _extract_out_df(df, trades, strat_instance, indicators)
                 sm = metrics.extract_scalar_metrics(stats)
-                ch = india.charges_for_trades(trades, segment)
+                ch = india.charges_for_trades(trades, segment, preset=preset)
                 net_pnl = float(trades["PnL"].sum()) if (not trades.empty and "PnL" in trades.columns) else 0.0
                 net_return_pct = (net_pnl / init_cash * 100.0) if init_cash > 0 else 0.0
 

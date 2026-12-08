@@ -16,6 +16,8 @@ v7 Phase C — validation: every run now also returns a ``meta`` dict for downst
 """
 from __future__ import annotations
 
+import os
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Callable, Optional
 
 import pandas as pd
@@ -109,22 +111,111 @@ def _optuna_optimize(bt, opt_kwargs, maximize, n_trials, progress_cb=None):
     return stats, dict(study.best_params), meta
 
 
+def _backtest_run_kwargs(bt) -> dict:
+    """Keyword args needed to rebuild ``bt`` (commission callables included)."""
+    broker = bt._broker
+    kw = dict(getattr(broker, "keywords", {}) or {})
+    return {
+        "cash": kw.get("cash", 10_000),
+        "spread": kw.get("spread", 0.0),
+        "commission": kw.get("commission", 0.0),
+        "margin": kw.get("margin", 1.0),
+        "trade_on_close": kw.get("trade_on_close", False),
+        "hedging": kw.get("hedging", False),
+        "exclusive_orders": kw.get("exclusive_orders", False),
+        "finalize_trades": bool(getattr(bt, "_finalize_trades", False)),
+    }
+
+
+def _grid_eval_point(strategy_cls, data, run_kwargs, params, maximize):
+    """Evaluate one grid point on a private Strategy subclass.
+
+    Top-level so a process pool can pickle it when the strategy class and the
+    commission callable are themselves picklable. The grid driver uses a thread
+    pool instead: ``Backtest.optimize`` pickles the Backtest into a process
+    pool, and that crashes on ``exec``'d strategy classes and on the closure
+    returned by ``costs.india.make_fee_model``.
+    """
+    from backtesting import Backtest
+
+    cloned = type(strategy_cls.__name__, (strategy_cls,), {})
+    local = Backtest(data.copy(), cloned, **run_kwargs)
+    stats = local.run(**params)
+    val = stats.get(maximize, float("nan"))
+    if val is None or pd.isna(val):
+        return params, float("nan")
+    return params, float(val)
+
+
 def _grid_optimize(bt, opt_kwargs, maximize):
     # PSR isn't a backtesting.py stat key; grid mode falls back to Sharpe (DSR needs Optuna).
     grid_maximize = "Sharpe Ratio" if maximize == PSR_OBJECTIVE else maximize
-    result = bt.optimize(maximize=grid_maximize, return_heatmap=True, **opt_kwargs)
-    if isinstance(result, tuple) and len(result) == 2:
-        stats, heatmap = result
-    else:  # older backtesting.py without return_heatmap support
-        stats, heatmap = result, None
+    import itertools
+
+    keys = list(opt_kwargs)
+    axes = []
+    for v in opt_kwargs.values():
+        axes.append(list(v) if not isinstance(v, range) else list(v))
+    combos = [dict(zip(keys, combo)) for combo in itertools.product(*axes)]
+    if not combos:
+        raise ValueError("No admissible parameter combinations to test")
+
+    run_kwargs = _backtest_run_kwargs(bt)
+    data = bt._data
+    strategy_cls = bt._strategy
+    workers = max(1, min(len(combos), os.cpu_count() or 1, 8))
+    scored: dict[tuple, float] = {}
+    if workers == 1:
+        for params in combos:
+            try:
+                _params, val = _grid_eval_point(strategy_cls, data, run_kwargs, params, grid_maximize)
+            except Exception:
+                val = float("nan")
+            scored[tuple(params[k] for k in keys)] = val
+    else:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futures = {
+                pool.submit(_grid_eval_point, strategy_cls, data, run_kwargs, params, grid_maximize): params
+                for params in combos
+            }
+            for fut in as_completed(futures):
+                params = futures[fut]
+                try:
+                    _params, val = fut.result()
+                except Exception:
+                    val = float("nan")
+                scored[tuple(params[k] for k in keys)] = val
+
+    ordered = [tuple(params[k] for k in keys) for params in combos]
+    if len(keys) == 1:
+        heatmap = pd.Series(
+            [scored[c] for c in ordered],
+            index=pd.Index([c[0] for c in ordered], name=keys[0]),
+        )
+    else:
+        heatmap = pd.Series(
+            [scored[c] for c in ordered],
+            index=pd.MultiIndex.from_tuples(ordered, names=keys),
+        )
+
+    finite = heatmap.dropna()
+    if finite.empty:
+        stats = bt.run(**combos[0])
+        best_params = dict(combos[0])
+    else:
+        best_key = finite.idxmax()
+        if not isinstance(best_key, tuple):
+            best_key = (best_key,)
+        best_params = dict(zip(keys, best_key))
+        stats = bt.run(**best_params)
     strat = stats.get("_strategy", None)
-    best = {k: getattr(strat, k, None) for k in opt_kwargs} if strat is not None else {}
+    best = {k: getattr(strat, k, best_params.get(k)) for k in opt_kwargs} if strat is not None else dict(best_params)
     meta = {
         "engine": "grid",
         "heatmap": heatmap,
         "trials": None,
         "trial_sharpes": None,
-        "n_trials": int(len(heatmap)) if heatmap is not None else None,
+        "n_trials": int(len(heatmap)),
         "maximize": grid_maximize,
     }
     return stats, best, meta

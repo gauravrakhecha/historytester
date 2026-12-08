@@ -30,8 +30,22 @@ def _enforce_quality(df: pd.DataFrame) -> None:
         )
 
 
+def _frame_as_of(df: pd.DataFrame):
+    """Statutory as-of date: the last bar, so a historical run uses that day's schedule."""
+    try:
+        if df is None or len(df) == 0:
+            return None
+        ts = pd.Timestamp(df.index[-1])
+        if pd.isna(ts):
+            return None
+        return ts.date()
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def make_backtest(df: pd.DataFrame, code: str, init_cash: float, total_commission: float, margin: float,
-                  *, segment: Optional[str] = None, slippage: float = 0.0) -> "Backtest":
+                  *, segment: Optional[str] = None, slippage: float = 0.0,
+                  preset: Optional[str] = None, as_of=None, dp_per_scrip=None) -> "Backtest":
     """Compile ``code`` and build a Backtest.
 
     v7.1 charge-accurate mode: when ``segment`` is given, the REAL India per-leg statutory charges are
@@ -47,7 +61,12 @@ def make_backtest(df: pd.DataFrame, code: str, init_cash: float, total_commissio
     cls = compile_strategy(code)
     if segment:
         from quantdesk.costs.india import make_fee_model
-        return Backtest(df, cls, cash=init_cash, commission=make_fee_model(segment),
+        schedule_as_of = as_of if as_of is not None else _frame_as_of(df)
+        return Backtest(df, cls, cash=init_cash,
+                        commission=make_fee_model(
+                            segment, preset=preset or "zerodha", as_of=schedule_as_of,
+                            dp_per_scrip=dp_per_scrip,
+                        ),
                         spread=float(slippage or 0.0), margin=margin, finalize_trades=True)
     return Backtest(df, cls, cash=init_cash, commission=total_commission, margin=margin, finalize_trades=True)
 
@@ -61,6 +80,7 @@ def run_single(
     *,
     segment: Optional[str] = None,
     slippage: float = 0.0,
+    preset: Optional[str] = None,
     optimize_mode: Optional[str] = None,
     opt_kwargs: Optional[dict] = None,
     maximize: Optional[str] = None,
@@ -83,7 +103,7 @@ def run_single(
 
     def _mk(frame):
         return make_backtest(frame, code, init_cash, total_commission, margin,
-                             segment=segment, slippage=slippage)
+                             segment=segment, slippage=slippage, preset=preset)
 
     if optimize_mode and opt_kwargs:
         split = int(len(df) * (1.0 - oos_fraction))
