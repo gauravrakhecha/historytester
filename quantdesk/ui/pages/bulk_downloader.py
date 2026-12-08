@@ -114,7 +114,11 @@ def render(ctx):
                                 os.makedirs(save_dir, exist_ok=True)
                                 full_path = os.path.join(save_dir, f"{safe_sym}_{sv_lbl}_{actual_from}_{actual_to}.parquet")
                                 written = save_frame(df, full_path, local_path, csv_dir)
-                                log_download(ctx.broker, sym, row["instrument_key"], sv_lbl, actual_from, actual_to, primary_path(written, full_path))
+                                log_download(
+                                    ctx.broker, sym, row["instrument_key"], sv_lbl,
+                                    actual_from, actual_to, primary_path(written, full_path),
+                                    corp_actions=1 if apply_ca else 0,
+                                )
                                 if result.complete:
                                     success_count += 1
                                 else:

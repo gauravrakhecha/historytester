@@ -289,29 +289,85 @@ def compute_trade_charges(
     ))
 
 
+class _IndiaFee:
+    """Per-leg India commission, plus delivery DP once per exit day.
+
+    backtesting.py calls ``fee(size, price)`` with no timestamp. While a backtest
+    is running, the caller is the broker, whose current bar supplies the exit
+    date. DP (₹ amount + 18% GST) is added on the cash-deducted exit leg the
+    first time that calendar day is seen, matching :func:`charges_for_trades`.
+    Called outside a backtest (no broker on the stack) it returns the statutory
+    leg only, so the symmetric round-trip check stays exact.
+    """
+
+    def __init__(self, segment: str, preset: str, as_of, dp_per_scrip):
+        self.seg, self.pre = resolve_segment_preset(segment, preset)
+        self.r = _rates(self.seg, as_of)
+        self.stt_leg = (self.r["stt_buy"] + self.r["stt_sell"]) / _D("2")
+        self.stamp_leg = self.r["stamp_buy"] / _D("2")
+        if dp_per_scrip is not None:
+            self.dp = _q(dp_per_scrip)
+        else:
+            self.dp = default_dp(self.pre, self.seg)
+
+    def _statutory(self, order_size, price) -> float:
+        notional = _q(abs(order_size)) * _q(price)
+        brokerage = _order_brokerage(self.pre, self.seg, notional)
+        txn = (self.r["exch"] + self.r["sebi"]) * notional
+        gst_amt = self.r["gst"] * (brokerage + txn)
+        total = (self.stt_leg + self.stamp_leg) * notional + txn + brokerage + gst_amt
+        return float(total)
+
+    def _exit_dp(self, size, caller) -> float:
+        """₹ DP+GST for a delivery exit, once per exit date. 0 when it does not apply."""
+        if self.seg != "Equity Delivery" or self.dp <= 0 or caller is None:
+            return 0.0
+        name = caller.f_code.co_name
+        # _close_trade bills the exit, then recomputes the entry commission.
+        # Only the first of those calls (before ``commission`` is bound) is the sell.
+        if name != "_close_trade" or not (size > 0 or size < 0):
+            return 0.0
+        if "commission" in caller.f_locals:
+            return 0.0
+        broker = caller.f_locals.get("self")
+        if broker is None or not hasattr(broker, "_data"):
+            return 0.0
+        time_index = caller.f_locals.get("time_index", getattr(broker, "_i", None))
+        try:
+            ts = broker._data.index[int(time_index)]
+            day = pd.Timestamp(ts).date()
+        except Exception:  # noqa: BLE001
+            return 0.0
+        seen = getattr(broker, "_qd_dp_days", None)
+        if seen is None:
+            seen = set()
+            broker._qd_dp_days = seen
+        if day in seen:
+            return 0.0
+        seen.add(day)
+        return float(self.dp * (_D("1") + self.r["gst"]))
+
+    def __call__(self, order_size, price) -> float:
+        import inspect
+        base = self._statutory(order_size, price)
+        caller = inspect.currentframe()
+        caller = caller.f_back if caller is not None else None
+        try:
+            size = float(order_size)
+        except (TypeError, ValueError):
+            return base
+        return base + self._exit_dp(size, caller)
+
+
 def make_fee_model(segment: str, preset: str = "zerodha", as_of=None, dp_per_scrip=None):
     """Return a backtesting.py commission callable ``fee(order_size, price) -> cash``.
 
     India's one-sided STT and stamp are split evenly across the two legs (exact when
-    entry ≈ exit). DP is once per scrip per sell-day, which this per-leg callback cannot
-    see, so it is left to :func:`charges_for_trades`. ``as_of`` selects the statutory
-    schedule (default: today).
+    entry ≈ exit). For equity delivery, depository charges are added once per exit
+    day (Upstox default ₹20 + GST, or ``dp_per_scrip``). ``as_of`` selects the
+    statutory schedule (default: today).
     """
-    seg, pre = resolve_segment_preset(segment, preset)
-    r = _rates(seg, as_of)
-    stt_leg = (r["stt_buy"] + r["stt_sell"]) / _D("2")
-    stamp_leg = r["stamp_buy"] / _D("2")
-    exch, sebi, gst = r["exch"], r["sebi"], r["gst"]
-
-    def fee(order_size, price) -> float:
-        notional = _q(abs(order_size)) * _q(price)
-        brokerage = _order_brokerage(pre, seg, notional)
-        txn = (exch + sebi) * notional
-        gst_amt = gst * (brokerage + txn)
-        total = (stt_leg + stamp_leg) * notional + txn + brokerage + gst_amt
-        return float(total)
-
-    return fee
+    return _IndiaFee(segment, preset, as_of, dp_per_scrip)
 
 
 def _trade_date_of(row) -> Optional[date]:

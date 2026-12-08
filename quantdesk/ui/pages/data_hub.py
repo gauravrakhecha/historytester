@@ -11,7 +11,7 @@ import streamlit as st
 
 from quantdesk.brokers.openalgo import normalize_host_url, search_openalgo_symbols
 from quantdesk.core import settings_repo
-from quantdesk.data.catalog import build_catalog_df, export_catalog_zip, top_up_entry
+from quantdesk.data.catalog import build_catalog_df, dataset_choice_label, export_catalog_zip, top_up_entry
 from quantdesk.data.master_list import get_unified_master_list
 from quantdesk.integrations.openalgo_manager import (
     build_openalgo_install_commands,
@@ -91,17 +91,17 @@ def _render_catalog_tab(ctx) -> None:
         },
     )
 
-    symbols = sorted(
-        {str(s).strip() for s in catalog_df["symbol"].dropna().tolist() if str(s).strip()}
-    )
-    selected_symbols = st.multiselect(
-        "Select Symbols for Top-Up or Export",
-        options=symbols,
-        key="hub_selected_symbols",
+    choice_labels = [dataset_choice_label(row) for _, row in catalog_df.iterrows()]
+    selected_labels = st.multiselect(
+        "Select datasets to top up or export",
+        options=choice_labels,
+        key="hub_selected_datasets",
+        help="Each row is one dataset: symbol, interval, broker, and file. "
+             "Top-up uses that dataset's broker, not whichever broker is logged in.",
     )
     selected_rows = (
-        catalog_df[catalog_df["symbol"].isin(selected_symbols)]
-        if selected_symbols
+        catalog_df.iloc[[i for i, label in enumerate(choice_labels) if label in selected_labels]]
+        if selected_labels
         else catalog_df.iloc[0:0]
     )
 
@@ -129,8 +129,8 @@ def _render_catalog_tab(ctx) -> None:
     )
 
     if topup_clicked:
-        if not selected_symbols:
-            st.warning("Select one or more symbols from the catalog above first.")
+        if selected_rows.empty:
+            st.warning("Select one or more datasets from the catalog above first.")
             return
         if not (ctx.is_authenticated and ctx.broker in ("Upstox", "OpenAlgo")):
             st.info(
@@ -156,7 +156,6 @@ def _render_catalog_tab(ctx) -> None:
                     auth_dict=ctx.auth_dict,
                     row_meta=row_meta,
                     parquet_dir=ctx.default_parquet_dir,
-                    apply_corp_actions=bool(st.session_state.get("apply_corp_actions", False)),
                 )
             except Exception as exc:  # noqa: BLE001
                 res = {
@@ -173,10 +172,13 @@ def _render_catalog_tab(ctx) -> None:
         pbar.progress(1.0, text="Incremental top-up complete.")
         res_df = pd.DataFrame(results)
         st.dataframe(res_df, width="stretch", hide_index=True)
-        incomplete = [r for r in results if not r.get("complete")]
+        skipped = [r for r in results if r.get("skipped")]
+        for row in skipped:
+            st.warning(row.get("message") or f"Skipped {row.get('symbol')}.")
+        incomplete = [r for r in results if not r.get("complete") and not r.get("skipped")]
         if incomplete:
             st.warning(f"{len(incomplete)} dataset(s) reported incomplete ranges during top-up.")
-        else:
+        elif not skipped:
             st.success(f"Topped up {len(results)} dataset(s) through {target_end.isoformat()}.")
 
 

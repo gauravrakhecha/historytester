@@ -224,8 +224,10 @@ def within_time_window(
         end_hm = str(rm.get("entry_end_time") or "14:45")
         if not (start_hm <= hm <= end_hm):
             return False, f"outside configured entry window {{start_hm}}-{{end_hm}} (now={{hm}})"
-    if not ("09:15" <= hm <= "15:29"):
-        return False, f"outside IST market session 09:15-15:29 (now={{hm}})"
+    # NSE cash session is 09:15–15:30, plus the closing auction (15:30–15:40) from 2026-12-07.
+    # Bars stamped in that auction are real; do not treat a clock after 15:29 as outside the session.
+    if not ("09:15" <= hm <= "15:40"):
+        return False, f"outside IST market session 09:15-15:40 (now={{hm}})"
     return True, f"within window ({{hm}})"
 
 

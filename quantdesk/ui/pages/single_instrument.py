@@ -79,7 +79,11 @@ def render(ctx):
                     os.makedirs(full_dir, exist_ok=True)
                     full_path = os.path.join(full_dir, filename)
                     written = save_frame(df_hist, full_path, local_path, csv_dir)
-                    log_download(ctx.broker, selected_row["tradingsymbol"], selected_row["instrument_key"], save_label, actual_from, actual_to, primary_path(written, full_path))
+                    log_download(
+                        ctx.broker, selected_row["tradingsymbol"], selected_row["instrument_key"],
+                        save_label, actual_from, actual_to, primary_path(written, full_path),
+                        corp_actions=1 if apply_ca else 0,
+                    )
                     st.success("✅ Saved: " + " , ".join(written))
                 else:
                     st.download_button(

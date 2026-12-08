@@ -45,7 +45,7 @@ def _frame_as_of(df: pd.DataFrame):
 
 def make_backtest(df: pd.DataFrame, code: str, init_cash: float, total_commission: float, margin: float,
                   *, segment: Optional[str] = None, slippage: float = 0.0,
-                  preset: Optional[str] = None, as_of=None) -> "Backtest":
+                  preset: Optional[str] = None, as_of=None, dp_per_scrip=None) -> "Backtest":
     """Compile ``code`` and build a Backtest.
 
     v7.1 charge-accurate mode: when ``segment`` is given, the REAL India per-leg statutory charges are
@@ -63,7 +63,10 @@ def make_backtest(df: pd.DataFrame, code: str, init_cash: float, total_commissio
         from quantdesk.costs.india import make_fee_model
         schedule_as_of = as_of if as_of is not None else _frame_as_of(df)
         return Backtest(df, cls, cash=init_cash,
-                        commission=make_fee_model(segment, preset=preset or "zerodha", as_of=schedule_as_of),
+                        commission=make_fee_model(
+                            segment, preset=preset or "zerodha", as_of=schedule_as_of,
+                            dp_per_scrip=dp_per_scrip,
+                        ),
                         spread=float(slippage or 0.0), margin=margin, finalize_trades=True)
     return Backtest(df, cls, cash=init_cash, commission=total_commission, margin=margin, finalize_trades=True)
 
