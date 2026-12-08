@@ -356,8 +356,7 @@ def build_strategy_code(cfg: StrategyConfig) -> str:
         code += f"                _f = {kelly_fn}(_wr, _payoff)\n"
         code += "            else:\n"
         code += "                _f = 0.0\n"
-        code += "            _raw_qty = int((self.equity * _f * 0.99) // self.data.Close[-1])\n"
-        code += "            _trade_size = max(self.lot_size, _raw_qty - (_raw_qty % self.lot_size))\n"
+        code += "            _trade_size = kelly_qty(self.equity, _f, self.data.Close[-1], self.lot_size)\n"
         code += "        else:\n"
         code += f"            _trade_size = fixed_value_qty({fixed_pos_value or 50000.0}, self.data.Close[-1], self.lot_size)\n"
     elif pos_size_type == "Fixed Value per Trade (₹) (Default)":

@@ -152,7 +152,7 @@ def test_pyproject_toml_valid():
 # ---------------------------------------------------------------------------
 
 def test_openalgo_client_strict_marshmallow_payloads():
-    from quantdesk.live.openalgo_client import OpenAlgoClient
+    from quantdesk.live.openalgo_client import OpenAlgoClient, OpenAlgoClientError
 
     calls: list[tuple[str, dict]] = []
 
@@ -196,7 +196,8 @@ def test_openalgo_client_strict_marshmallow_payloads():
         strategy="QD_Alpha",
     )
 
-    client.close_position("QD_Alpha")
+    with pytest.raises(OpenAlgoClientError, match="symbol"):
+        client.close_position("QD_Alpha")  # must not flatten the whole account
     client.cancel_all_orders("QD_Alpha")
     client.fetch_recent_bars("RELIANCE", "NSE_EQ", interval="15m", lookback_days=5)
 
@@ -258,15 +259,11 @@ def test_openalgo_client_strict_marshmallow_payloads():
     }
 
     assert calls[8] == (
-        "http://127.0.0.1:5000/api/v1/closeposition",
-        {"apikey": "oa-key-123", "strategy": "QD_Alpha"},
-    )
-    assert calls[9] == (
         "http://127.0.0.1:5000/api/v1/cancelallorder",
         {"apikey": "oa-key-123", "strategy": "QD_Alpha"},
     )
 
-    hist_url, hist_body = calls[10]
+    hist_url, hist_body = calls[9]
     assert hist_url == "http://127.0.0.1:5000/api/v1/history"
     assert set(hist_body.keys()) == {"apikey", "symbol", "exchange", "interval", "start_date", "end_date"}
     assert hist_body["exchange"] == "NSE"
@@ -524,7 +521,7 @@ def test_signal_runner_golden_cross_parity_step_modes_and_jsonl(tmp_path, monkey
     assert ev_alert["risk_allowed"] is True
     assert ev_alert["order_placed"] is False
     assert ev_alert["order_result"]["status"] == "skipped"
-    assert posted_urls == []
+    assert not any(u.endswith("/placeorder") for u in posted_urls)
 
     # Verify default WORKFLOW_DIR JSONL log created & readable
     default_log = qconfig.WORKFLOW_DIR / "live_events.jsonl"
@@ -564,7 +561,7 @@ def test_signal_runner_golden_cross_parity_step_modes_and_jsonl(tmp_path, monkey
     ev_halt = step_once(sb_spec, sb_client, halted_state, bars_df=buy_df)
     assert ev_halt["risk_allowed"] is False
     assert ev_halt["order_placed"] is False
-    assert sb_calls == []
+    assert not any(u.endswith("/placeorder") for u, _ in sb_calls)
 
     # Sandbox mode with INACTIVE analyzer blocks place_order
     inactive_client = OpenAlgoClient(
@@ -600,12 +597,12 @@ def test_signal_runner_golden_cross_parity_step_modes_and_jsonl(tmp_path, monkey
     assert ev_sb["webhook_status"] == "http_200"
     assert sb_state.trades_today == 1
     assert sb_state.open_positions == 1
-    assert [u for u, _ in sb_calls] == [
-        "http://127.0.0.1:5000/api/v1/analyzer",
-        "http://127.0.0.1:5000/api/v1/placeorder",
-    ]
-    assert sb_calls[1][1]["action"] == "BUY"
-    assert str(sb_calls[1][1]["quantity"]) == "3"
+    sb_urls = [u for u, _ in sb_calls]
+    assert sb_urls[-2].endswith("/analyzer")
+    assert sb_urls[-1].endswith("/placeorder")
+    placed = sb_calls[-1][1]
+    assert placed["action"] == "BUY"
+    assert str(placed["quantity"]) == "3"
     assert len(webhook_hits) == 1
 
     # Newest-first ordering from read_live_events

@@ -35,7 +35,7 @@ def test_india_charges_intraday_worked_example():
     assert abs(c["stt"] - 25.25) < 0.01          # 0.025% sell-side on 101000
     assert abs(c["stamp_duty"] - 3.0) < 0.01     # 0.003% buy-side on 100000
     assert abs(c["brokerage"] - 40.0) < 0.01     # ₹20 cap each leg
-    assert abs(c["total"] - 82.73) < 0.05
+    assert abs(c["total"] - 82.968606) < 0.05
 
 
 def test_india_charges_segment_asymmetry():

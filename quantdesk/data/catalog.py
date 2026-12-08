@@ -21,8 +21,8 @@ from quantdesk.brokers.downloader import run_async_download
 from quantdesk.config import DEFAULT_DATA_DIR
 from quantdesk.core import db
 from quantdesk.core.logging import get_logger
-from quantdesk.data.loader import load_ohlcv, normalize_timestamps
-from quantdesk.data.quality import validate
+from quantdesk.data.loader import clear_cache, load_ohlcv, normalize_timestamps
+from quantdesk.data.quality import load_nse_holidays, validate
 from quantdesk.data.resample import resample_dataframe
 from quantdesk.data.saver import primary_path, save_frame
 
@@ -194,6 +194,32 @@ def compute_incremental_range(
     return max_guard_start, target_end
 
 
+def first_missing_trading_day(df: pd.DataFrame, target_end) -> date | None:
+    """First weekday (not an NSE holiday) between the file's first and ``target_end`` with no bar.
+
+    Weekends are not trading days. A day that already has any candle — including a
+    partial session — is covered; the lookback guard re-fetches that tail.
+    """
+    if df is None or df.empty or "Timestamp" not in getattr(df, "columns", []):
+        return None
+    ts = pd.to_datetime(df["Timestamp"], errors="coerce").dropna()
+    if ts.empty:
+        return None
+    present = set(ts.dt.date)
+    end = _coerce_date(target_end) or date.today()
+    first = min(present)
+    if end < first:
+        return None
+    holidays = load_nse_holidays()
+    for stamp in pd.bdate_range(first, end):
+        day = stamp.date()
+        if day in holidays:
+            continue
+        if day not in present:
+            return day
+    return None
+
+
 def top_up_entry(
     catalog_row: dict,
     target_end_date,
@@ -244,6 +270,11 @@ def top_up_entry(
 
     target_end = _coerce_date(target_end_date) or date.today()
     inc_start, inc_end = compute_incremental_range(actual_end, target_end)
+    # An interior hole (failed chunk) is not visible in actual_end. Rewind to it
+    # so the next top-up refills the gap instead of only extending the tail.
+    hole = first_missing_trading_day(existing_df, inc_end)
+    if hole is not None and hole < inc_start:
+        inc_start = hole
 
     row = dict(row_meta) if row_meta else {}
     row.setdefault("tradingsymbol", symbol)
@@ -310,6 +341,7 @@ def top_up_entry(
         base_dir = str(root_dir)
 
     written = save_frame(merged, str(target_pq), base_dir=base_dir, csv_dir=csv_dir)
+    clear_cache()
     saved_path = primary_path(written, str(target_pq))
 
     db.log_download(

@@ -173,7 +173,7 @@ def _render_monte_carlo(trades, init_cash: float) -> None:
                    "sit inside the band; hugging an edge = the result leaned on trade ordering / luck.")
 
 
-def _render_walk_forward(selected_file, code, opt_kwargs, maximize_key, opt_mode, n_trials, params, segment) -> None:
+def _render_walk_forward(selected_file, code, opt_kwargs, maximize_key, opt_mode, n_trials, params, segment, preset="Zerodha") -> None:
     """Walk-forward analysis section (#C) — re-optimize per IS window, trade frozen params OOS."""
     st.divider()
     st.subheader("🔁 Walk-Forward Analysis")
@@ -196,7 +196,7 @@ def _render_walk_forward(selected_file, code, opt_kwargs, maximize_key, opt_mode
             df, code, params["initial_capital"], params["total_commission"], params["margin"],
             opt_kwargs=opt_kwargs, maximize=maximize_key, mode=opt_mode,
             n_windows=int(n_windows), oos_frac=float(oos_frac), anchored=anchored,
-            n_trials=int(n_trials), segment=segment, slippage=params["slippage"],
+            n_trials=int(n_trials), segment=segment, slippage=params["slippage"], preset=preset,
             progress_cb=lambda p, t: pbar.progress(min(1.0, p), text=t),
         )
     except Exception as e:  # noqa: BLE001
@@ -216,7 +216,7 @@ def _render_walk_forward(selected_file, code, opt_kwargs, maximize_key, opt_mode
                "next unseen slice. Consistent OOS results across windows is the real robustness test.")
 
 
-def _render_charges_panel(stats, trades, segment: str, init_cash: float) -> dict:
+def _render_charges_panel(stats, trades, segment: str, init_cash: float, preset: str = "Zerodha") -> dict:
     """Reconcile the real India statutory charges now applied INSIDE the simulation (#C, v7.1).
 
     The engine runs with ``costs.india.make_fee_model(segment)``, so ``trades['PnL']`` is already NET
@@ -228,7 +228,7 @@ def _render_charges_panel(stats, trades, segment: str, init_cash: float) -> dict
     if trades is None or trades.empty:
         st.info("No trades to charge.")
         return {}
-    ch = india.charges_for_trades(trades, segment)
+    ch = india.charges_for_trades(trades, segment, preset=preset)
     net_pnl = float(trades["PnL"].sum()) if "PnL" in trades.columns else 0.0  # engine PnL — already net
     gross_pnl = net_pnl + ch["total"]  # add statutory charges back to show the charge-free gross
     gross_ret = gross_pnl / init_cash * 100
@@ -240,10 +240,10 @@ def _render_charges_panel(stats, trades, segment: str, init_cash: float) -> dict
     c4.metric("Net Return", f"{net_ret:.2f}%")
     bd = pd.DataFrame(
         [{"Charge": k.replace("_", " ").title(), "₹": ch[k]}
-         for k in ["stt", "stamp_duty", "exchange", "sebi", "brokerage", "gst", "total"]]
+         for k in ["stt", "stamp_duty", "exchange", "sebi", "brokerage", "dp", "gst", "total"]]
     ).set_index("Charge")
     st.dataframe(bd, width="stretch")
-    st.caption(f"Segment: **{segment}** · {ch['num_trades']} trades · Decimal per-leg charges. These are "
+    st.caption(f"Segment: **{segment}** · preset **{preset}** · {ch['num_trades']} trades · Decimal per-leg charges. These are "
                "applied **inside the simulation**, so the Return / Sharpe / Drawdown and every optimizer, "
                "walk-forward and Monte-Carlo metric above is already net of them. (One-sided STT/stamp are "
                "split evenly across the two legs in-engine; this table is the exact per-trade reconciliation.)")
@@ -333,7 +333,13 @@ def _render_single(ctx, history):
     code = _lot_override(code)
     segment = st.selectbox(
         "Charges segment (for real India cost breakdown)", india.SEGMENTS, index=0,
-        help="Used only for the honest Gross-vs-Net charge panel (STT/stamp/GST differ by segment).",
+        help="Equity intraday, delivery, futures, or options. STT, stamp and exchange rates follow the trade date.",
+    )
+    preset = st.selectbox(
+        "Brokerage preset", india.PRESET_LABELS, index=0, key="bt_broker_preset",
+        help="Zerodha: delivery ₹0, intraday/futures min(₹20, 0.03%), options ₹20. "
+             "Upstox: delivery ₹20 (2.5% ceiling), intraday min(₹20, 0.1%), "
+             "futures min(₹20, 0.05%), options ₹20, DP ₹20+GST per scrip on a delivery sell.",
     )
 
     st.subheader("Optimizer Settings")
@@ -400,7 +406,7 @@ def _render_single(ctx, history):
 
                 stats, info = engine.run_single(
                     df, code, init_cash, params["total_commission"], params["margin"],
-                    segment=segment, slippage=params["slippage"],  # #C: real India charges in the equity curve
+                    segment=segment, slippage=params["slippage"], preset=preset,
                     optimize_mode=optimize_mode, opt_kwargs=opt_kwargs_dynamic,
                     maximize=maximize_key, n_trials=int(n_trials), progress_cb=_cb if optimize_mode else None,
                 )
@@ -524,7 +530,7 @@ def _render_single(ctx, history):
                     st.warning(f"Could not generate interactive chart: {plot_e}")
 
                 # #C Real India charges — now applied inside the sim; this is the reconciliation
-                charges = _render_charges_panel(stats, trades, segment, init_cash)
+                charges = _render_charges_panel(stats, trades, segment, init_cash, preset)
 
                 # #4 QuantStats tearsheet + risk analytics
                 _render_quantstats(stats)
@@ -596,7 +602,7 @@ def _render_single(ctx, history):
     if enable_optimizer and opt_kwargs_dynamic:
         maximize_key = _MAXIMIZE_MAP.get(opt_maximize, "Return [%]")
         _render_walk_forward(selected_file, code, opt_kwargs_dynamic, maximize_key, opt_mode,
-                             int(n_trials), settings_repo.backtest_params(), segment)
+                             int(n_trials), settings_repo.backtest_params(), segment, preset)
 
 
 def _render_batch(ctx, history):
@@ -618,6 +624,10 @@ def _render_batch(ctx, history):
         help="Choose an India market segment to apply per-leg statutory charges + slippage inside each batch run, or keep flat commission.",
     )
     segment = None if seg_choice == "Flat commission (legacy)" else seg_choice
+    preset = st.selectbox(
+        "Brokerage preset", india.PRESET_LABELS, index=0, key="batch_broker_preset",
+        help="Applied when a charges segment is selected. Upstox uses its published ₹20 / percent caps and delivery DP.",
+    )
 
     if st.button("Run Batch Backtest", width="stretch"):
         if not batch_folder or not os.path.exists(batch_folder):
@@ -637,7 +647,7 @@ def _render_batch(ctx, history):
 
         out = batch_mod.run_batch(
             files, code, params["initial_capital"], params["total_commission"], params["margin"],
-            strat_dir_name, _cb, segment=segment, slippage=params["slippage"],
+            strat_dir_name, _cb, segment=segment, slippage=params["slippage"], preset=preset,
         )
         results, failed, table = out["results"], out["failed"], out["table"]
 

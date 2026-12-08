@@ -28,6 +28,7 @@ def run_worker(args):
     file_path, code, init_cash, comm, marg, feature_vars, *rest = args
     segment = rest[0] if len(rest) > 0 else None
     slippage = float(rest[1] or 0.0) if len(rest) > 1 else 0.0
+    preset = rest[2] if len(rest) > 2 else None
     from backtesting import Backtest  # local import keeps spawn import set minimal
 
     try:
@@ -56,11 +57,11 @@ def run_worker(args):
         strategy_class = compile_strategy(code)
 
         if segment:
-            from quantdesk.costs.india import charges_for_trades, make_fee_model
-            bt = Backtest(
-                df, strategy_class, cash=init_cash,
-                commission=make_fee_model(segment),
-                spread=slippage, margin=marg, finalize_trades=True,
+            from quantdesk.backtest.engine import make_backtest
+            from quantdesk.costs.india import charges_for_trades
+            bt = make_backtest(
+                df, code, init_cash, comm, marg,
+                segment=segment, slippage=slippage, preset=preset,
             )
         else:
             bt = Backtest(df, strategy_class, cash=init_cash, commission=comm, margin=marg, finalize_trades=True)
@@ -103,7 +104,9 @@ def run_worker(args):
             "Equity Final [₹]": safe_stat(stats, "Equity Final [$]"),
         }
         if segment:
-            res["Total Charges"] = charges_for_trades(stats.get("_trades"), segment)["total"]
+            res["Total Charges"] = charges_for_trades(
+                stats.get("_trades"), segment, preset=preset or "zerodha",
+            )["total"]
 
         # persistence-only fields so batch rows reach the leaderboard + are reproducible
         # (dropped from the on-screen table by run_batch). Commission/fee-model is applied
