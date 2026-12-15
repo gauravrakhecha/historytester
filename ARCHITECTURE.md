@@ -6,7 +6,7 @@ This document explains how **QuantDesk v9.0** is structured, how data and execut
 
 1. **One concern per package.** Data ingestion/cataloging, broker HTTP adapters, no-code strategy compilation, risk/cost modeling, backtesting/optimization, ML rule mining, OpenAlgo canvas visualization, live execution, and Streamlit UI pages live in separate subpackages.
 2. **Backend never imports Streamlit.** Everything under `quantdesk/` outside `quantdesk/ui/` (except optional Streamlit cache shims in `core/cache.py` guarded by script-context detection) runs cleanly inside headless scripts, multiprocessing workers, CI tests, and optional Flask endpoints.
-3. **Zero core dependency on OpenAlgo.** QuantDesk never imports `openalgo` in core strategy, backtest, data, risk, or live modules. It bundles `openalgo-charts` v2.7.5 (Apache-2.0) locally for offline canvas rendering and communicates with OpenAlgo Web / OpenAlgo Desktop strictly over its HTTP JSON v1 contract (`127.0.0.1:5000`).
+3. **Zero core dependency on OpenAlgo.** QuantDesk never imports `openalgo` in core strategy, backtest, data, risk, or live modules. It bundles `openalgo-charts` v2.7.5 (Apache-2.0) locally for offline canvas rendering and communicates with OpenAlgo Web / OpenAlgo Desktop strictly over its HTTP JSON v1 contract (`127.0.0.1:5000`). Every one of those calls goes through `quantdesk.execution.openalgo_adapter` (OpenAlgo **2.0.4.2**, REST `/api/v1`).
 4. **AST-sandboxed strategy pipeline & parity.** Every strategy passes `validate_preset()` and `assert_safe_ast()`, and `Custom Formula` blocks pass `assert_safe_formula()` before compilation. Vectorized helpers preserve mathematical parity with baseline implementations (`tests/test_parity.py`).
 5. **Nothing user-owned is hard-coded.** Paths, broker credentials, capital, brokerage/slippage, and OpenAlgo endpoints come from `quantdesk/config.py`, SQLite `settings`, or gitignored `.env`.
 
@@ -38,7 +38,7 @@ quantdesk/
   brokers/
     base.py                          Rate-limit/auth exception hierarchy (RetryableError, NonRetryableError)
     upstox.py                        Upstox async historical candles + expired options chain endpoints
-    openalgo.py                      Strict Marshmallow OpenAlgo REST v1 adapter (/history, /search, /ping, /analyzer)
+    openalgo.py                      Exchange/URL helpers and download shaping; HTTP is in execution/openalgo_adapter
     zerodha.py / dhan.py             Legacy direct adapters retained for backward test coverage
     downloader.py                    Async chunked downloader with semaphore, exponential backoff + jitter
   risk/
@@ -67,8 +67,10 @@ quantdesk/
     openalgo_chart.py                Offline OpenAlgo HTML/JS chart adapter (overlays, panels, markers)
     openalgo_terminal.py             Pro Chart Terminal (Bar Replay HUD, linked Equity/DD, Trade Focus PriceLines)
     charts.py                        Plotly multi-panel charts & re-exports
+  execution/
+    openalgo_adapter.py              Sole OpenAlgo REST client (API 2.0.4.2, /api/v1). Symbol-scoped exits only.
   live/
-    openalgo_client.py               Strict Marshmallow REST client (/funds, /orderbook, /positionbook, /tradebook, /placeorder)
+    openalgo_client.py               Compatibility facade over execution/openalgo_adapter
     risk_guard.py                    Pre-trade kill switches (daily max loss, max trades, max open positions, cooldown, live confirm)
     signal_runner.py                 Parity signal evaluator, isolated step/daemon runner, webhook alerts, JSONL event log
   integrations/

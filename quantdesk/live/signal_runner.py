@@ -4,7 +4,9 @@ quantdesk.live.signal_runner — Research-parity signal evaluation, step runner,
 Evaluates a validated :class:`~quantdesk.strategy.models.StrategyConfig` on OHLCV bars
 using the exact same ``build_strategy_code`` + ``Backtest`` execution engine used in
 research, then routes signals through :mod:`quantdesk.live.risk_guard` and
-:class:`quantdesk.live.openalgo_client.OpenAlgoClient`.
+:class:`quantdesk.execution.openalgo_adapter.OpenAlgoAdapter`.
+
+The optional webhook POST is a caller-supplied alert URL, not an OpenAlgo call.
 """
 from __future__ import annotations
 
@@ -29,8 +31,11 @@ import quantdesk.config as _qconfig
 from quantdesk.brokers.openalgo import DEFAULT_HOST_URL, normalize_openalgo_exchange
 from quantdesk.core.logging import get_logger
 from quantdesk.data.loader import normalize_timestamps
-from quantdesk.live.openalgo_client import OpenAlgoClient
-from quantdesk.live.openalgo_client import _position_qty, _position_rows
+from quantdesk.execution.openalgo_adapter import (
+    OpenAlgoAdapter as OpenAlgoClient,
+    _position_qty,
+    _position_rows,
+)
 from quantdesk.live.risk_guard import (
     LiveRiskConfig,
     LiveRiskState,

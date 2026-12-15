@@ -106,6 +106,8 @@ class _FakeResponse:
 
 def test_zero_openalgo_and_top_level_flask_imports():
     targets = [
+        ROOT / "quantdesk" / "execution" / "__init__.py",
+        ROOT / "quantdesk" / "execution" / "openalgo_adapter.py",
         ROOT / "quantdesk" / "live" / "__init__.py",
         ROOT / "quantdesk" / "live" / "openalgo_client.py",
         ROOT / "quantdesk" / "live" / "risk_guard.py",
