@@ -1,1 +1,4 @@
-"""quantdesk.costs — India statutory transaction-charge models (Decimal-accurate)."""
+"""quantdesk.costs — India statutory transaction-charge models (Decimal-accurate).
+
+Dated index lot size, expiry weekday and strike step: ``quantdesk.costs.reference``.
+"""
