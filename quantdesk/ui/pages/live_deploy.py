@@ -26,6 +26,7 @@ from quantdesk.brokers.openalgo import normalize_host_url
 from quantdesk.core import settings_repo
 from quantdesk.core.db import get_download_history
 from quantdesk.data.loader import load_indexed
+from quantdesk.execution.paper import paper_backtest_report, run_analyzer_paper
 from quantdesk.live import (
     LiveDeploymentSpec,
     LiveRiskConfig,
@@ -43,7 +44,12 @@ from quantdesk.strategy.validation import PresetValidationError, validate_preset
 _EXCHANGES = ["NSE", "NFO", "BSE", "MCX", "CDS"]
 _INTERVALS = ["1m", "5m", "15m", "1h", "D"]
 _PRODUCTS = ["MIS", "CNC", "NRML"]
-_EXEC_MODES = ["alert_only", "sandbox", "live"]
+_EXEC_MODES = ["sandbox", "alert_only", "live"]
+_EXEC_MODE_LABELS = {
+    "sandbox": "Paper (Analyzer)",
+    "alert_only": "Alert only — no orders",
+    "live": "Live — real orders",
+}
 _STRAT_SOURCES = [
     "Active Strategy (from Builder)",
     "Starter Template",
@@ -194,8 +200,8 @@ def _render_telemetry_tab(ctx, oa_host: str, oa_key: str) -> None:
 
     if az_res.get("status") == "error":
         mode_label = "Offline"
-    elif az_res.get("analyzer_active"):
-        mode_label = "Sandbox (Analyzer)"
+    elif az_res.get("analyzer_active") or az_res.get("confirmed"):
+        mode_label = "Paper"
     else:
         mode_label = "Live"
 
@@ -203,7 +209,14 @@ def _render_telemetry_tab(ctx, oa_host: str, oa_key: str) -> None:
     k1.metric("Available Cash", _format_inr(avail_cash))
     k2.metric("Realized MTM", _format_inr(realized_mtm))
     k3.metric("Unrealized MTM", _format_inr(unrealized_mtm))
-    k4.metric("Mode: Sandbox vs Live", mode_label)
+    k4.metric("Paper vs Live", mode_label)
+    if mode_label == "Paper":
+        st.success("This account is in paper (analyzer) mode. QuantDesk does not switch it to live.")
+    elif mode_label == "Live":
+        st.warning(
+            "This account is in live mode. Paper cycles stay blocked until analyzer mode is already on. "
+            "QuantDesk will not toggle it."
+        )
 
     sub_pos, sub_ord, sub_trd = st.tabs(["📌 Open Positions", "📋 Order Book", "🧾 Trade Book"])
     with sub_pos:
@@ -515,7 +528,14 @@ def _render_deployer_tab(oa_host: str, oa_key: str) -> None:
     product = c5.selectbox("Product", _PRODUCTS, index=0, key="ld_product")
 
     r1, r2, r3, r4 = st.columns(4)
-    exec_mode = r1.selectbox("Execution Mode", _EXEC_MODES, index=0, key="ld_exec_mode")
+    exec_mode = r1.selectbox(
+        "Paper or live",
+        _EXEC_MODES,
+        index=0,
+        format_func=lambda mode: _EXEC_MODE_LABELS.get(mode, mode),
+        key="ld_exec_mode",
+        help="Paper (Analyzer) is the default. Live sends real orders only after you confirm.",
+    )
     daily_loss_limit = float(
         r2.number_input(
             "Daily Max Loss ₹",
@@ -533,13 +553,25 @@ def _render_deployer_tab(oa_host: str, oa_key: str) -> None:
     )
 
     live_confirmed = False
-    if exec_mode == "live":
-        st.warning("⚠️ **LIVE mode** routes real-money orders through OpenAlgo when signals trigger.")
+    if exec_mode == "sandbox":
+        st.success(
+            "PAPER — Analyzer mode is the default. Orders go to OpenAlgo's paper book only. "
+            "QuantDesk does not toggle the account into live."
+        )
+    elif exec_mode == "alert_only":
+        st.info("ALERT ONLY — the shared strategy is evaluated and no order is sent.")
+    elif exec_mode == "live":
+        st.error(
+            "LIVE is selected. Real orders stay blocked until you confirm. "
+            "Paper (Analyzer) does not need that confirmation."
+        )
         live_confirmed = st.checkbox(
             "I confirm LIVE real-money order routing (`live_confirmed`)",
             value=False,
             key="ld_live_confirmed",
         )
+        if live_confirmed:
+            st.error("LIVE CONFIRMED — real-money orders can be sent.")
 
     webhook_url = st.text_input(
         "Optional Alert Webhook URL",
@@ -615,7 +647,11 @@ def _render_deployer_tab(oa_host: str, oa_key: str) -> None:
         start_clicked = b3.button(
             "▶️ Start Background Runner",
             key="ld_start_runner_btn",
-            disabled=(strat_cfg is None or not symbol),
+            disabled=(
+                strat_cfg is None
+                or not symbol
+                or (exec_mode == "live" and not live_confirmed)
+            ),
             width="stretch",
         )
         stop_clicked = False
@@ -667,16 +703,36 @@ def _render_deployer_tab(oa_host: str, oa_key: str) -> None:
                 ),
             )
             risk_state = _get_session_risk_state()
-            event = step_once(
-                spec,
-                client,
-                risk_state,
-                bars_df=bars_df,
-                webhook_url=webhook_url,
-            )
+            paper_fills: list[dict[str, Any]] = []
+            if exec_mode == "sandbox":
+                paper = run_analyzer_paper(
+                    spec,
+                    client,
+                    bars_df=bars_df,
+                    risk_state=risk_state,
+                    webhook_url=webhook_url,
+                )
+                event = paper.get("event") or {}
+                paper_fills = list(paper.get("fills") or [])
+                event["_paper_status"] = paper.get("status")
+                event["_paper_reason"] = paper.get("reason")
+            else:
+                event = step_once(
+                    spec,
+                    client,
+                    risk_state,
+                    bars_df=bars_df,
+                    webhook_url=webhook_url,
+                )
             event["_data_source"] = data_source_label
             event["_bars_count"] = int(len(bars_df))
             st.session_state["ld_last_step_event"] = event
+            st.session_state["ld_last_bars"] = bars_df
+            st.session_state["ld_last_strategy"] = strat_cfg
+            st.session_state["ld_last_symbol"] = symbol
+            st.session_state["ld_last_interval"] = interval
+            st.session_state["ld_last_mode"] = exec_mode
+            st.session_state["ld_paper_fills"] = paper_fills if exec_mode == "sandbox" else []
 
     last_event = st.session_state.get("ld_last_step_event")
     if isinstance(last_event, dict):
@@ -696,6 +752,10 @@ def _render_deployer_tab(oa_host: str, oa_key: str) -> None:
             st.error(f"Signal Evaluation Error: {last_event['signal_error']}")
         if last_event.get("order_result"):
             st.json(last_event["order_result"])
+        if last_event.get("_paper_reason"):
+            st.caption(str(last_event["_paper_reason"]))
+
+    _render_paper_report()
 
     if start_clicked and strat_cfg is not None and symbol:
         if exec_mode == "live" and not live_confirmed:
@@ -747,6 +807,56 @@ def _render_deployer_tab(oa_host: str, oa_key: str) -> None:
             st.code(script_src, language="python")
 
 
+def _render_paper_report() -> None:
+    """Compare the last paper cycle's fills with a backtest of the same strategy."""
+    st.markdown("#### Paper vs backtest")
+    st.caption(
+        "Same strategy definition as research. Compares paper fills with backtest fills "
+        "per trade: slippage (adverse price points and bps), latency (seconds from the "
+        "signal bar to the paper fill), and missed signals (backtest trades with no paper fill)."
+    )
+    compare_clicked = st.button(
+        "Compare paper fills with backtest",
+        key="ld_compare_btn",
+        width="stretch",
+    )
+    if compare_clicked:
+        bars = st.session_state.get("ld_last_bars")
+        strategy = st.session_state.get("ld_last_strategy")
+        if st.session_state.get("ld_last_mode") != "sandbox" or bars is None or getattr(bars, "empty", True):
+            st.info(
+                "Run a Paper (Analyzer) cycle first. The report uses those paper fills "
+                "and a backtest of the same strategy on the same bars."
+            )
+        elif strategy is None:
+            st.info("Select a strategy, then run a Paper (Analyzer) cycle.")
+        else:
+            report = paper_backtest_report(
+                strategy,
+                bars,
+                list(st.session_state.get("ld_paper_fills") or []),
+                symbol=str(st.session_state.get("ld_last_symbol") or ""),
+                interval=st.session_state.get("ld_last_interval"),
+            )
+            st.session_state["ld_last_report"] = report
+
+    report = st.session_state.get("ld_last_report")
+    if not isinstance(report, dict):
+        return
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("Matched trades", str(report.get("matched", 0)))
+    c2.metric("Missed signals", str(report.get("missed_signals", 0)))
+    mean_slip = report.get("mean_slippage")
+    mean_lat = report.get("mean_latency_seconds")
+    c3.metric("Mean slippage", "—" if mean_slip is None else f"{mean_slip:.4f}")
+    c4.metric("Mean latency (s)", "—" if mean_lat is None else f"{mean_lat:.2f}")
+    trades = report.get("trades") or []
+    if trades:
+        st.dataframe(pd.DataFrame(trades), width="stretch", hide_index=True)
+    else:
+        st.info("No backtest or paper trades to compare on these bars.")
+
+
 def _render_history_tab() -> None:
     """Tab 3: Live Signals & Alert History JSONL log viewer."""
     c_info, c_ref = st.columns([3, 1])
@@ -774,8 +884,8 @@ def render(ctx) -> None:
     """Render the Live Monitor & Deploy page."""
     st.title("🚦 Live Monitor & Deploy")
     st.caption(
-        "Monitor OpenAlgo account telemetry, run non-blocking 1-cycle strategy checks, export "
-        "standalone OpenAlgo scripts, or manage the background signal runner."
+        "Paper (Analyzer) is the default. Live orders stay behind an explicit confirmation. "
+        "One strategy definition drives the backtest, the paper cycle, and live."
     )
 
     oa_host, oa_key = _resolve_openalgo_creds(ctx)

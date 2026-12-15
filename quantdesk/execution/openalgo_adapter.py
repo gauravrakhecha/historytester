@@ -224,8 +224,8 @@ class OpenAlgoAdapter:
     Public methods: :meth:`check_token`, :meth:`funds`, :meth:`quotes`,
     :meth:`history`, :meth:`resolve_option_symbol`, :meth:`place_order`,
     :meth:`modify_order`, :meth:`cancel_order`, :meth:`orderbook`,
-    :meth:`positionbook`, :meth:`analyzer_status`, and symbol-scoped
-    :meth:`close_position`.
+    :meth:`positionbook`, :meth:`analyzer_status`, :meth:`confirm_analyzer_mode`,
+    and symbol-scoped :meth:`close_position`.
     """
 
     def __init__(
@@ -383,6 +383,25 @@ class OpenAlgoAdapter:
         out = dict(res)
         out.setdefault("analyzer_active", active)
         out.setdefault("mode", mode)
+        return out
+
+    def confirm_analyzer_mode(self) -> dict[str, Any]:
+        """Confirm the account is already in analyzer (paper) mode.
+
+        Reads ``POST /api/v1/analyzer`` with the API key only. Does not call
+        ``/api/v1/analyzer/toggle`` and does not send a mode flag, so this
+        cannot switch the account between paper and live.
+
+        ``confirmed`` and ``paper_allowed`` are true only when analyzer mode
+        is already active.
+        """
+        status = self.analyzer_status()
+        active = bool(status.get("analyzer_active")) and status.get("status") != "error"
+        mode = _clean_str(status.get("mode")) or "unknown"
+        out = dict(status)
+        out["confirmed"] = active
+        out["paper_allowed"] = active
+        out["mode"] = mode
         return out
 
     def probe_connection(self) -> tuple[bool, dict[str, Any]]:
