@@ -254,3 +254,7 @@ python tests/verify_features.py
 
 - **Secrets:** Never commit `.env`, SQLite `.db` files, or API keys. `.gitignore` excludes `.env`, `*.db`, `data/`, `plots/`, `.venv/`, and local caches.
 - **No Financial Advice / Live Trading Risk:** QuantDesk is provided for educational, backtesting, and algorithmic workflow research. Always test strategies thoroughly in **`alert_only`** and **OpenAlgo `sandbox` (Analyzer)** modes before enabling **`live`** execution, and configure conservative daily max-loss kill switches.
+
+## Optimiser robustness panel
+
+- Every grid and Optuna run reports CSCV probability of backtest overfitting, deflated Sharpe (grid trial count = configurations evaluated), net profit and profit factor without the top 1, 3 and 5 trades, slippage stress at 0, 1 and 2 points per side, in-sample versus out-of-sample for every grid point on the existing split, and a parameter-plateau score.

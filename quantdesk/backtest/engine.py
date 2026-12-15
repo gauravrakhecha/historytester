@@ -109,9 +109,20 @@ def run_single(
         split = int(len(df) * (1.0 - oos_fraction))
         is_df, oos_df = df.iloc[:split], df.iloc[split:]
         if len(is_df) < 50 or len(oos_df) < 30:
-            stats, best, meta = _opt.optimize(_mk(df), optimize_mode, opt_kwargs, maximize, n_trials, progress_cb)
+            stats, best, meta = _opt.optimize(
+                _mk(df), optimize_mode, opt_kwargs, maximize, n_trials, progress_cb,
+                oos_unavailable_reason=(
+                    "Dataset is too short for the existing in-sample / out-of-sample split "
+                    "(needs at least 50 in-sample bars and 30 out-of-sample bars)."
+                ),
+            )
             return stats, {"best_params": best, "no_oos": True, "opt_meta": meta}
-        _, best, meta = _opt.optimize(_mk(is_df), optimize_mode, opt_kwargs, maximize, n_trials, progress_cb)
+        # The split above is the only IS/OOS cut. The optimiser scores every grid
+        # point on this same out-of-sample tail after it has chosen the winner.
+        _, best, meta = _opt.optimize(
+            _mk(is_df), optimize_mode, opt_kwargs, maximize, n_trials, progress_cb,
+            oos_df=oos_df,
+        )
         # Re-evaluate the FROZEN best params on each segment with a fresh compiled class.
         is_stats = _mk(is_df).run(**best)
         oos_stats = _mk(oos_df).run(**best)
