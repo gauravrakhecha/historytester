@@ -33,14 +33,20 @@ Exercise STT is not part of a normal premium round-trip. Use
 """
 from __future__ import annotations
 
+import copy
+import json
+import re
 from datetime import date, datetime
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import Dict, Optional
 
 import pandas as pd
 
 SEGMENTS = ["Equity Intraday", "Equity Delivery", "Futures", "Options"]
 PRESET_LABELS = ["Zerodha", "Upstox"]
+SETTINGS_KEY = "india_charges_json"
+BROKERAGE_KINDS = ("zero", "flat", "cap_pct")
+RATE_FIELDS = ("stt_buy", "stt_sell", "exercise_stt", "stamp_buy", "exch", "sebi", "gst", "dp")
 
 _D = Decimal
 _STT_REVISION = date(2026, 4, 1)
@@ -138,14 +144,249 @@ def _as_date(value) -> Optional[date]:
         return None
 
 
-def normalize_preset(preset: Optional[str]) -> str:
+def _segment_block(stt_table: dict, seg: str) -> dict:
+    stt_buy, stt_sell, exercise = stt_table[seg]
+    return {
+        "stt_buy": format(stt_buy, "f"),
+        "stt_sell": format(stt_sell, "f"),
+        "exercise_stt": format(exercise, "f"),
+        "stamp_buy": format(_STAMP[seg], "f"),
+        "exch": format(_EXCH[seg], "f"),
+        "sebi": format(_SEBI, "f"),
+        "gst": format(_GST, "f"),
+        "dp": "0",
+    }
+
+
+def _broker_block(spec: dict, label: str) -> dict:
+    segments = {}
+    for seg in SEGMENTS:
+        kind, cap, pct = spec[seg]
+        segments[seg] = {"kind": kind, "cap": format(cap, "f"), "pct": format(pct, "f")}
+    return {"label": label, "dp": format(spec["dp"], "f"), "segments": segments}
+
+
+def default_charge_config() -> dict:
+    """Seeded statutory schedules and broker presets. These are the hardcoded defaults."""
+    return {
+        "version": 1,
+        "schedules": [
+            {
+                "id": "pre-2026-04-01",
+                "effective_from": "1900-01-01",
+                "segments": {seg: _segment_block(_STT_PRE, seg) for seg in SEGMENTS},
+            },
+            {
+                "id": "2026-04-01",
+                "effective_from": "2026-04-01",
+                "segments": {seg: _segment_block(_STT_POST, seg) for seg in SEGMENTS},
+            },
+        ],
+        "brokers": {
+            "zerodha": _broker_block(_PRESETS["zerodha"], "Zerodha"),
+            "upstox": _broker_block(_PRESETS["upstox"], "Upstox"),
+        },
+    }
+
+
+def _dec(value, field: str) -> tuple[Decimal | None, str | None]:
+    try:
+        num = _D(str(value).strip())
+    except (InvalidOperation, ValueError, AttributeError):
+        return None, f"{field} must be a number."
+    if not num.is_finite():
+        return None, f"{field} must be finite."
+    return num, None
+
+
+def validate_charge_config(cfg) -> list[str]:
+    """Return human-readable errors. An empty list means the config can be saved."""
+    errors: list[str] = []
+    if not isinstance(cfg, dict):
+        return ["Charges config must be a JSON object."]
+    schedules = cfg.get("schedules")
+    brokers = cfg.get("brokers")
+    if not isinstance(schedules, list) or not schedules:
+        errors.append("Add at least one rate schedule.")
+        schedules = []
+    if not isinstance(brokers, dict) or not brokers:
+        errors.append("Add at least one broker preset.")
+        brokers = {}
+    seen_dates: set[str] = set()
+    for i, sched in enumerate(schedules):
+        if not isinstance(sched, dict):
+            errors.append(f"Schedule {i + 1} is not an object.")
+            continue
+        raw_date = str(sched.get("effective_from") or "").strip()
+        parsed = _as_date(raw_date)
+        label = raw_date or f"#{i + 1}"
+        if parsed is None:
+            errors.append(f"Schedule {label} needs an effective-from date (YYYY-MM-DD).")
+        elif raw_date in seen_dates:
+            errors.append(f"Two schedules share the effective date {raw_date}.")
+        else:
+            seen_dates.add(raw_date)
+        segments = sched.get("segments") if isinstance(sched.get("segments"), dict) else {}
+        for seg in SEGMENTS:
+            block = segments.get(seg)
+            if not isinstance(block, dict):
+                errors.append(f"Schedule {label} is missing {seg}.")
+                continue
+            for field in RATE_FIELDS:
+                num, err = _dec(block.get(field, ""), f"{label} {seg} {field}")
+                if err:
+                    errors.append(err)
+                    continue
+                assert num is not None
+                if num < 0:
+                    errors.append(f"{label} {seg} {field} cannot be negative.")
+                elif field == "gst" and num > _D("0.28"):
+                    errors.append(f"{label} {seg} GST cannot exceed 28%.")
+                elif field == "dp" and num > _D("5000"):
+                    errors.append(f"{label} {seg} DP cannot exceed ₹5000 per scrip.")
+                elif field != "dp" and field != "gst" and num > _D("0.05"):
+                    errors.append(f"{label} {seg} {field} cannot exceed 5% (0.05).")
+    seen_labels: set[str] = set()
+    for key, broker in brokers.items():
+        name = str(key).strip()
+        if not name or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,40}", name):
+            errors.append(f"Broker id {key!r} must be a short lowercase slug.")
+        if not isinstance(broker, dict):
+            errors.append(f"Broker {name} is not an object.")
+            continue
+        label = str(broker.get("label") or "").strip()
+        if not label:
+            errors.append(f"Broker {name} needs a display name.")
+        elif label.lower() in seen_labels:
+            errors.append(f"Two brokers share the name {label}.")
+        else:
+            seen_labels.add(label.lower())
+        if "dp" in broker and str(broker.get("dp")).strip() != "":
+            num, err = _dec(broker.get("dp"), f"{label or name} DP")
+            if err:
+                errors.append(err)
+            elif num is not None and num < 0:
+                errors.append(f"{label or name} DP cannot be negative.")
+            elif num is not None and num > _D("5000"):
+                errors.append(f"{label or name} DP cannot exceed ₹5000 per scrip.")
+        segments = broker.get("segments") if isinstance(broker.get("segments"), dict) else {}
+        for seg in SEGMENTS:
+            block = segments.get(seg)
+            if not isinstance(block, dict):
+                errors.append(f"Broker {label or name} is missing {seg}.")
+                continue
+            kind = str(block.get("kind") or "").strip()
+            if kind not in BROKERAGE_KINDS:
+                errors.append(f"{label or name} {seg} kind must be zero, flat, or cap_pct.")
+            for field, limit in (("cap", _D("100000")), ("pct", _D("0.05"))):
+                num, err = _dec(block.get(field, "0"), f"{label or name} {seg} {field}")
+                if err:
+                    errors.append(err)
+                elif num is not None and num < 0:
+                    errors.append(f"{label or name} {seg} {field} cannot be negative.")
+                elif num is not None and num > limit:
+                    errors.append(f"{label or name} {seg} {field} is above the allowed bound.")
+    return errors
+
+
+def load_charge_config() -> dict:
+    """Active charges. Empty or invalid stored JSON falls back to the seeded defaults.
+
+    Read on every calculation via the settings cache, which is cleared on save,
+    so the next backtest in this process sees the edit without a restart.
+    """
+    raw = ""
+    try:
+        from quantdesk.core import settings_repo
+        raw = settings_repo.get(SETTINGS_KEY, "") or ""
+    except Exception:  # noqa: BLE001
+        raw = ""
+    if not str(raw).strip():
+        return default_charge_config()
+    try:
+        data = json.loads(raw)
+    except (TypeError, ValueError):
+        return default_charge_config()
+    if validate_charge_config(data):
+        return default_charge_config()
+    return data
+
+
+def save_charge_config(cfg: dict) -> list[str]:
+    """Persist ``cfg``. Returns validation errors and writes nothing when they are present."""
+    errors = validate_charge_config(cfg)
+    if errors:
+        return errors
+    from quantdesk.core import settings_repo
+    settings_repo.save({SETTINGS_KEY: json.dumps(cfg, separators=(",", ":"))})
+    return []
+
+
+def reset_charge_config() -> dict:
+    """Drop the stored override so calculations use the seeded defaults again."""
+    from quantdesk.core import settings_repo
+    settings_repo.save({SETTINGS_KEY: ""})
+    return default_charge_config()
+
+
+def export_charge_config_json(cfg: dict | None = None) -> str:
+    return json.dumps(cfg if cfg is not None else load_charge_config(), indent=2)
+
+
+def import_charge_config_json(text: str) -> tuple[dict | None, list[str]]:
+    try:
+        data = json.loads(text)
+    except (TypeError, ValueError) as exc:
+        return None, [f"JSON could not be parsed: {exc}"]
+    errors = validate_charge_config(data)
+    if errors:
+        return None, errors
+    save_errors = save_charge_config(data)
+    if save_errors:
+        return None, save_errors
+    return data, []
+
+
+def _active(cfg: dict | None = None) -> dict:
+    return cfg if cfg is not None else load_charge_config()
+
+
+def _sorted_schedules(cfg: dict) -> list[dict]:
+    return sorted(cfg["schedules"], key=lambda s: str(s.get("effective_from") or ""))
+
+
+def _schedule_on(trade_date, cfg: dict | None = None) -> dict:
+    cfg = _active(cfg)
+    d = _as_date(trade_date) or date.today()
+    chosen = _sorted_schedules(cfg)[0]
+    for sched in _sorted_schedules(cfg):
+        start = _as_date(sched.get("effective_from"))
+        if start is not None and start <= d:
+            chosen = sched
+    return chosen
+
+
+def preset_labels(cfg: dict | None = None) -> list[str]:
+    """Display names of the saved broker presets, in storage order."""
+    cfg = _active(cfg)
+    return [str(b.get("label") or key) for key, b in cfg["brokers"].items()]
+
+
+def normalize_preset(preset: Optional[str], cfg: dict | None = None) -> str:
+    cfg = _active(cfg)
     key = str(preset or "zerodha").strip().lower()
-    if key in ("upstox", "upstox (standard)"):
-        return "upstox"
-    return "zerodha"
+    brokers = cfg["brokers"]
+    if key in brokers:
+        return key
+    for bid, broker in brokers.items():
+        if str(broker.get("label") or "").strip().lower() == key:
+            return bid
+    if "zerodha" in brokers:
+        return "zerodha"
+    return next(iter(brokers))
 
 
-def resolve_segment_preset(segment: Optional[str], preset: Optional[str] = None) -> tuple[str, str]:
+def resolve_segment_preset(segment: Optional[str], preset: Optional[str] = None, cfg: dict | None = None) -> tuple[str, str]:
     """Return ``(canonical segment, preset key)``.
 
     ``"Futures (Upstox)"`` sets the preset when ``preset`` is omitted.
@@ -159,56 +400,70 @@ def resolve_segment_preset(segment: Optional[str], preset: Optional[str] = None)
     seg = _SEGMENT_ALIASES.get(text.lower(), text)
     if seg not in SEGMENTS:
         seg = "Equity Intraday"
-    return seg, normalize_preset(preset or embedded or "zerodha")
+    return seg, normalize_preset(preset or embedded or "zerodha", cfg)
 
 
-def schedule_for(trade_date=None) -> str:
-    """``"pre-2026-04-01"`` or ``"2026-04-01"`` for ``trade_date`` (default: today)."""
-    d = _as_date(trade_date) or date.today()
-    return "2026-04-01" if d >= _STT_REVISION else "pre-2026-04-01"
+def schedule_for(trade_date=None, cfg: dict | None = None) -> str:
+    """Id of the schedule in force on ``trade_date`` (default: today).
+
+    The seeded schedules keep the ids ``pre-2026-04-01`` and ``2026-04-01``.
+    A schedule you add is identified by its effective date when it has no id.
+    """
+    sched = _schedule_on(trade_date, cfg)
+    return str(sched.get("id") or sched.get("effective_from") or "")
 
 
-def _stt_table(trade_date):
-    d = _as_date(trade_date) or date.today()
-    return _STT_POST if d >= _STT_REVISION else _STT_PRE
-
-
-def _rates(segment: str, trade_date=None) -> dict:
-    seg, _ = resolve_segment_preset(segment)
-    stt_buy, stt_sell, exercise = _stt_table(trade_date)[seg]
+def _rates(segment: str, trade_date=None, cfg: dict | None = None) -> dict:
+    cfg = _active(cfg)
+    seg, _ = resolve_segment_preset(segment, cfg=cfg)
+    block = _schedule_on(trade_date, cfg)["segments"][seg]
     return {
         "segment": seg,
-        "stt_buy": stt_buy,
-        "stt_sell": stt_sell,
-        "exercise_stt": exercise,
-        "stamp_buy": _STAMP[seg],
-        "exch": _EXCH[seg],
-        "sebi": _SEBI,
-        "gst": _GST,
+        "stt_buy": _q(block["stt_buy"]),
+        "stt_sell": _q(block["stt_sell"]),
+        "exercise_stt": _q(block["exercise_stt"]),
+        "stamp_buy": _q(block["stamp_buy"]),
+        "exch": _q(block["exch"]),
+        "sebi": _q(block["sebi"]),
+        "gst": _q(block["gst"]),
+        "dp": _q(block.get("dp") or 0),
     }
 
 
-def _order_brokerage(preset: str, segment: str, order_value: Decimal) -> Decimal:
+def _order_brokerage(preset: str, segment: str, order_value: Decimal, cfg: dict | None = None) -> Decimal:
     if order_value <= 0:
         return _D("0")
-    kind, cap, pct = _PRESETS[preset][segment]
+    cfg = _active(cfg)
+    seg, pre = resolve_segment_preset(segment, preset, cfg)
+    block = cfg["brokers"][pre]["segments"][seg]
+    kind = str(block.get("kind") or "zero")
+    cap = _q(block.get("cap") or 0)
+    pct = _q(block.get("pct") or 0)
     if kind == "zero":
         raw = _D("0")
     elif kind == "flat":
         raw = cap
     else:  # cap_pct — min(₹ cap, percent of order). Futures uses this percentage cap.
         raw = min(cap, pct * order_value)
-    if segment in ("Equity Intraday", "Equity Delivery"):
+    if seg in ("Equity Intraday", "Equity Delivery"):
         raw = min(raw, order_value * _CASH_BROKERAGE_CAP)
     return raw
 
 
-def default_dp(preset: str, segment: str) -> Decimal:
-    """Per-scrip delivery-sell DP charge before GST. ₹0 outside delivery / when the preset has none."""
-    seg, pre = resolve_segment_preset(segment, preset)
+def default_dp(preset: str, segment: str, trade_date=None, cfg: dict | None = None) -> Decimal:
+    """Per-scrip delivery-sell DP before GST.
+
+    The broker amount wins when it is set (Zerodha ₹0, Upstox ₹20). A blank broker
+    DP falls back to that segment's DP on the schedule in force.
+    """
+    cfg = _active(cfg)
+    seg, pre = resolve_segment_preset(segment, preset, cfg)
     if seg != "Equity Delivery":
         return _D("0")
-    return _PRESETS[pre]["dp"]
+    raw = cfg["brokers"][pre].get("dp", None)
+    if raw is None or str(raw).strip() == "":
+        return _rates(seg, trade_date, cfg)["dp"]
+    return _q(raw)
 
 
 def options_exercise_stt(intrinsic_value, trade_date=None) -> float:
@@ -216,8 +471,7 @@ def options_exercise_stt(intrinsic_value, trade_date=None) -> float:
 
     0.125% before 2026-04-01 and 0.15% from that date (Upstox statutory table).
     """
-    _, _, rate = _stt_table(trade_date)["Options"]
-    return float(rate * _q(intrinsic_value))
+    return float(_rates("Options", trade_date)["exercise_stt"] * _q(intrinsic_value))
 
 
 def _blank() -> Dict[str, Decimal]:
@@ -251,7 +505,7 @@ def _compute_decimal(
     brokerage = _order_brokerage(pre, seg, bv) + _order_brokerage(pre, seg, sv)
     dp = _D("0")
     if include_dp and seg == "Equity Delivery" and sv > 0:
-        dp = _q(dp_per_scrip) if dp_per_scrip is not None else _PRESETS[pre]["dp"]
+        dp = _q(dp_per_scrip) if dp_per_scrip is not None else default_dp(pre, seg, trade_date)
     gst = r["gst"] * (brokerage + exch + sebi + dp)
     total = stt + stamp + exch + sebi + brokerage + gst + dp
     return {
@@ -308,7 +562,7 @@ class _IndiaFee:
         if dp_per_scrip is not None:
             self.dp = _q(dp_per_scrip)
         else:
-            self.dp = default_dp(self.pre, self.seg)
+            self.dp = default_dp(self.pre, self.seg, as_of)
 
     def _statutory(self, order_size, price) -> float:
         notional = _q(abs(order_size)) * _q(price)
@@ -401,7 +655,7 @@ def charges_for_trades(
         out["num_trades"] = 0
         return out
 
-    dp_amount = _q(dp_per_scrip) if dp_per_scrip is not None else _PRESETS[pre]["dp"]
+    dp_amount = None if dp_per_scrip is None else _q(dp_per_scrip)
     seen_sell_days: set = set()
     fixed_date = _as_date(trade_date)
 
@@ -418,12 +672,14 @@ def charges_for_trades(
         )
         for k in ("stt", "stamp_duty", "exchange", "sebi", "brokerage", "gst"):
             agg[k] += part[k]
-        if include_dp and seg == "Equity Delivery" and sell_value > 0 and dp_amount > 0:
-            day = when or date.today()
-            if day not in seen_sell_days:
-                seen_sell_days.add(day)
-                agg["dp"] += dp_amount
-                agg["gst"] += _GST * dp_amount
+        if include_dp and seg == "Equity Delivery" and sell_value > 0:
+            charge = dp_amount if dp_amount is not None else default_dp(pre, seg, when)
+            if charge > 0:
+                day = when or date.today()
+                if day not in seen_sell_days:
+                    seen_sell_days.add(day)
+                    agg["dp"] += charge
+                    agg["gst"] += _rates(seg, when)["gst"] * charge
 
     agg["total"] = sum(agg[k] for k in ("stt", "stamp_duty", "exchange", "sebi", "brokerage", "gst", "dp"))
     out = _as_floats(agg)

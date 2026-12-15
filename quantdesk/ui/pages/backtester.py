@@ -336,7 +336,7 @@ def _render_single(ctx, history):
         help="Equity intraday, delivery, futures, or options. STT, stamp and exchange rates follow the trade date.",
     )
     preset = st.selectbox(
-        "Brokerage preset", india.PRESET_LABELS, index=0, key="bt_broker_preset",
+        "Brokerage preset", india.preset_labels(), index=0, key="bt_broker_preset",
         help="Zerodha: delivery ₹0, intraday/futures min(₹20, 0.03%), options ₹20. "
              "Upstox: delivery ₹20 (2.5% ceiling), intraday min(₹20, 0.1%), "
              "futures min(₹20, 0.05%), options ₹20, DP ₹20+GST per scrip on a delivery sell.",
@@ -625,7 +625,7 @@ def _render_batch(ctx, history):
     )
     segment = None if seg_choice == "Flat commission (legacy)" else seg_choice
     preset = st.selectbox(
-        "Brokerage preset", india.PRESET_LABELS, index=0, key="batch_broker_preset",
+        "Brokerage preset", india.preset_labels(), index=0, key="batch_broker_preset",
         help="Applied when a charges segment is selected. Upstox uses its published ₹20 / percent caps and delivery DP.",
     )
 

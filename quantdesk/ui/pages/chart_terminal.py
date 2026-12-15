@@ -245,7 +245,7 @@ def _render_quick_tweaks(
         )
         preset = st.selectbox(
             "Brokerage preset",
-            india.PRESET_LABELS,
+            india.preset_labels(),
             index=0,
             key="ct_broker_preset",
             help="Zerodha or Upstox brokerage, including Upstox delivery DP.",
