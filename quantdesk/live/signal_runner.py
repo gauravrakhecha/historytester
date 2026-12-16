@@ -164,8 +164,13 @@ def closed_bars(
     if last.tzinfo is not None:
         last = last.tz_convert(_IST).tz_localize(None)
     if delta >= pd.Timedelta(hours=20):
-        close_ts = last.normalize() + pd.Timedelta(hours=15, minutes=30)
-        if last.hour > 15 or (last.hour == 15 and last.minute >= 30):
+        try:
+            from quantdesk.costs.trading_rules import clock_hour_minute
+            close_hour, close_minute = clock_hour_minute("daily_bar_close", "15:30")
+        except Exception:  # noqa: BLE001
+            close_hour, close_minute = 15, 30
+        close_ts = last.normalize() + pd.Timedelta(hours=close_hour, minutes=close_minute)
+        if last.hour > close_hour or (last.hour == close_hour and last.minute >= close_minute):
             close_ts = last
     else:
         close_ts = last + delta
@@ -632,10 +637,14 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--product", default="MIS", choices=("MIS", "CNC", "NRML"), help="Order product.")
     parser.add_argument("--host-url", default="", help="OpenAlgo host URL (default: env or http://127.0.0.1:5000).")
     parser.add_argument("--webhook-url", default="", help="Optional webhook URL for signal alerts.")
-    parser.add_argument("--daily-loss-limit", type=float, default=5000.0)
-    parser.add_argument("--max-trades", type=int, default=10)
-    parser.add_argument("--max-positions", type=int, default=3)
-    parser.add_argument("--cooldown-seconds", type=int, default=60)
+    parser.add_argument("--daily-loss-limit", type=float, default=None,
+                        help="Daily max loss in INR. Default: Settings (5000).")
+    parser.add_argument("--max-trades", type=int, default=None,
+                        help="Max trades per day. Default: Settings (10).")
+    parser.add_argument("--max-positions", type=int, default=None,
+                        help="Max open positions. Default: Settings (3).")
+    parser.add_argument("--cooldown-seconds", type=int, default=None,
+                        help="Seconds between orders. Default: Settings (60).")
     parser.add_argument("--poll-seconds", type=float, default=60.0)
     parser.add_argument("--live-confirmed", action="store_true", help="Required explicit opt-in for --mode live.")
     parser.add_argument("--once", action="store_true", help="Run a single evaluation cycle and exit.")
@@ -651,6 +660,8 @@ def main(argv: list[str] | None = None) -> int:
     api_key = os.getenv("OPENALGO_API_KEY", "")
 
     client = OpenAlgoClient(host_url=host_url, api_key=api_key)
+    from quantdesk.costs.trading_rules import live_risk_defaults
+    limits = live_risk_defaults()
     spec = LiveDeploymentSpec(
         strategy_cfg=cfg_dict,
         symbol=args.symbol,
@@ -660,10 +671,10 @@ def main(argv: list[str] | None = None) -> int:
         product=args.product,
         risk_config=LiveRiskConfig(
             execution_mode=args.mode,
-            daily_loss_limit=args.daily_loss_limit,
-            max_trades_per_day=args.max_trades,
-            max_open_positions=args.max_positions,
-            cooldown_seconds=args.cooldown_seconds,
+            daily_loss_limit=limits["daily_loss_limit"] if args.daily_loss_limit is None else args.daily_loss_limit,
+            max_trades_per_day=limits["max_trades_per_day"] if args.max_trades is None else args.max_trades,
+            max_open_positions=limits["max_open_positions"] if args.max_positions is None else args.max_positions,
+            cooldown_seconds=limits["cooldown_seconds"] if args.cooldown_seconds is None else args.cooldown_seconds,
             live_confirmed=bool(args.live_confirmed),
         ),
     )

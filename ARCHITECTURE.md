@@ -21,6 +21,7 @@ quantdesk/
   core/
     db.py                            Centralized SQLite WAL layer (downloads_log, bulk_templates, backtests, settings, ml_patterns)
     settings_repo.py                 Cached settings repository + backtest_params()
+    settings_io.py                   Import/export of settings JSON, excluding secrets and broker hosts
     logging.py                       Rotating logger + per-run JSON error reports (.workflow/errors/)
     cache.py                         Streamlit/headless-safe cache decorator
     reproducibility.py               SHA reproducibility hashes for dataset, config, strategy, code
@@ -35,10 +36,13 @@ quantdesk/
     catalog.py                       Coverage catalog, provisional-bar-safe incremental top-up, bulk ZIP export
   costs/
     india.py                         Decimal India statutory fees (STT, stamp, exchange, SEBI, brokerage, GST)
+    reference.py                     Dated lot, expiry weekday and strike step (OpenAlgo MIT seed)
+    instruments.py                   Settings rows for those tables, plus tick, freeze, session, square-off
+    trading_rules.py                 Settings for session clocks, option/optimiser/live/robustness defaults
   brokers/
     base.py                          Rate-limit/auth exception hierarchy (RetryableError, NonRetryableError)
     upstox.py                        Upstox async historical candles + expired options chain endpoints
-    openalgo.py                      Exchange/URL helpers and download shaping; HTTP is in execution/openalgo_adapter
+    openalgo.py                      Exchange/URL helpers and download shaping; HTTP is in execution/openalgo_adapter. Strict Marshmallow OpenAlgo REST v1 adapter (/history, /search, /ping, /analyzer)
     zerodha.py / dhan.py             Legacy direct adapters retained for backward test coverage
     downloader.py                    Async chunked downloader with semaphore, exponential backoff + jitter
   risk/
@@ -57,7 +61,7 @@ quantdesk/
   backtest/
     engine.py                        Single backtest & OOS optimization orchestration + quality gate
     optimizer.py                     Optuna Bayesian & Grid Search parameter optimizer
-    wfo.py                           Walk-Forward Optimization (anchored/rolling IS -> OOS stitch)
+    wfo.py                           Walk-forward (anchored/rolling), including options-premium folds with a 15:15 purge
     batch.py                         Parallel folder batch backtester + feature extraction + DB logging
     worker.py                        Spawn-safe ProcessPoolExecutor worker
     metrics.py                       PSR/DSR, Monte Carlo bootstrap, MAE/MFE/R-multiple, India tax breakdown CSV
@@ -72,7 +76,7 @@ quantdesk/
     openalgo_adapter.py              Sole OpenAlgo REST client (API 2.0.4.2, /api/v1). Symbol-scoped exits only.
     paper.py                         Analyzer paper cycle and paper-vs-backtest fill report
   live/
-    openalgo_client.py               Compatibility facade over execution/openalgo_adapter
+    openalgo_client.py               Compatibility facade over execution/openalgo_adapter. Strict Marshmallow REST client (/funds, /orderbook, /positionbook, /tradebook, /placeorder)
     risk_guard.py                    Pre-trade kill switches (daily max loss, max trades, max open positions, cooldown, live confirm)
     signal_runner.py                 Parity signal evaluator, isolated step/daemon runner, webhook alerts, JSONL event log
   integrations/

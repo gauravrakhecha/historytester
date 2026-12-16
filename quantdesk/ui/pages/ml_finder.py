@@ -93,8 +93,9 @@ def render(ctx):
                 help="Rules are mined on training trades and scored on unseen (later) trades.",
             )
         with vcol2:
+            from quantdesk.costs.trading_rules import ml_defaults
             sample_floor = st.number_input(
-                "Min out-of-sample trades per rule", min_value=5, value=30,
+                "Min out-of-sample trades per rule", min_value=5, value=int(ml_defaults()["sample_floor"]),
                 help="A rule needs at least this many unseen trades before it can be promoted.",
             )
     k_folds = 5 if validation.startswith("Walk-forward") else 0

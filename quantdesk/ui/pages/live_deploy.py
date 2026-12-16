@@ -527,6 +527,8 @@ def _render_deployer_tab(oa_host: str, oa_key: str) -> None:
     quantity = int(c4.number_input("Quantity", min_value=1, value=1, step=1, key="ld_quantity"))
     product = c5.selectbox("Product", _PRODUCTS, index=0, key="ld_product")
 
+    from quantdesk.costs.trading_rules import live_risk_defaults
+    _limits = live_risk_defaults()
     r1, r2, r3, r4 = st.columns(4)
     exec_mode = r1.selectbox(
         "Paper or live",
@@ -540,16 +542,20 @@ def _render_deployer_tab(oa_host: str, oa_key: str) -> None:
         r2.number_input(
             "Daily Max Loss ₹",
             min_value=0.0,
-            value=5000.0,
+            value=float(_limits["daily_loss_limit"]),
             step=500.0,
             key="ld_daily_loss_limit",
         )
     )
     max_positions = int(
-        r3.number_input("Max Open Positions", min_value=1, value=3, step=1, key="ld_max_positions")
+        r3.number_input(
+            "Max Open Positions", min_value=1, value=int(_limits["max_open_positions"]), step=1, key="ld_max_positions",
+        )
     )
     max_trades = int(
-        r4.number_input("Max Trades/Day", min_value=1, value=10, step=1, key="ld_max_trades")
+        r4.number_input(
+            "Max Trades/Day", min_value=1, value=int(_limits["max_trades_per_day"]), step=1, key="ld_max_trades",
+        )
     )
 
     live_confirmed = False

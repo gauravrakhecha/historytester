@@ -39,6 +39,7 @@ from quantdesk.strategy.models import (
 )
 from quantdesk.strategy.validation import PresetValidationError, validate_preset
 from quantdesk.ui import builder_helpers as bh
+from quantdesk.ui.options_form import render_options_fields
 
 _STATE_KEYS = ["indicators", "buy_rules", "sell_rules", "no_trade_rules", "range_zones"]
 ZONE_ACTIONS = ["Normal Trading", "Block New Entries", "Tighten Trailing Stop", "Close Position & Block"]
@@ -992,6 +993,21 @@ def render(ctx) -> None:
     cfg = StrategyConfig.from_dict(export_dict)
     bh.render_plain_english_card(cfg)
     bh.render_sanity_alerts(cfg)
+
+    st.markdown("#### Execute on options")
+    st.caption(
+        "Optional. These controls do not change the compiled index rules. "
+        "They tell the Backtester to fill those signals on expired option premiums."
+    )
+    options_cfg = render_options_fields(
+        "builder", st.session_state.get("options_execution") or {}, include_enable=True,
+    )
+    st.session_state["options_execution"] = options_cfg
+    if options_cfg.get("enabled"):
+        st.info(
+            "Saved for the Backtester. Open it, leave **Execute on options** on, "
+            "and point the premium folder at the expired-contract Parquet."
+        )
 
     act_c1, act_c2 = st.columns(2)
     with act_c1:
