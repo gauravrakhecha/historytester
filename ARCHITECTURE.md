@@ -56,7 +56,7 @@ quantdesk/
   backtest/
     engine.py                        Single backtest & OOS optimization orchestration + quality gate
     optimizer.py                     Optuna Bayesian & Grid Search parameter optimizer
-    wfo.py                           Walk-Forward Optimization (anchored/rolling IS -> OOS stitch)
+    wfo.py                           Walk-forward (anchored/rolling), including options-premium folds with a 15:15 purge
     batch.py                         Parallel folder batch backtester + feature extraction + DB logging
     worker.py                        Spawn-safe ProcessPoolExecutor worker
     metrics.py                       PSR/DSR, Monte Carlo bootstrap, MAE/MFE/R-multiple, India tax breakdown CSV
