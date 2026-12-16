@@ -2,9 +2,12 @@
 quantdesk.live.signal_runner — Research-parity signal evaluation, step runner, and CLI.
 
 Evaluates a validated :class:`~quantdesk.strategy.models.StrategyConfig` on OHLCV bars
-using the exact same ``build_strategy_code`` + ``Backtest`` execution engine used in
-research, then routes signals through :mod:`quantdesk.live.risk_guard` and
-:class:`quantdesk.live.openalgo_client.OpenAlgoClient`.
+using :func:`quantdesk.strategy.shared.shared_strategy_code` (the same
+``build_strategy_code`` source research compiles) and the ``Backtest`` engine,
+then routes signals through :mod:`quantdesk.live.risk_guard` and
+:class:`quantdesk.execution.openalgo_adapter.OpenAlgoAdapter`.
+
+The optional webhook POST is a caller-supplied alert URL, not an OpenAlgo call.
 """
 from __future__ import annotations
 
@@ -29,8 +32,11 @@ import quantdesk.config as _qconfig
 from quantdesk.brokers.openalgo import DEFAULT_HOST_URL, normalize_openalgo_exchange
 from quantdesk.core.logging import get_logger
 from quantdesk.data.loader import normalize_timestamps
-from quantdesk.live.openalgo_client import OpenAlgoClient
-from quantdesk.live.openalgo_client import _position_qty, _position_rows
+from quantdesk.execution.openalgo_adapter import (
+    OpenAlgoAdapter as OpenAlgoClient,
+    _position_qty,
+    _position_rows,
+)
 from quantdesk.live.risk_guard import (
     LiveRiskConfig,
     LiveRiskState,
@@ -38,10 +44,10 @@ from quantdesk.live.risk_guard import (
     evaluate_pretrade_risk,
     roll_trading_day,
 )
-from quantdesk.strategy.codegen import build_strategy_code
 from quantdesk.strategy.compiler import compile_strategy
 from quantdesk.strategy.models import StrategyConfig, output_columns_for, safe_name
 from quantdesk.strategy.presets import load_strategy_raw
+from quantdesk.strategy.shared import load_shared_strategy, shared_strategy_code
 from quantdesk.strategy.templates import STARTER_TEMPLATES, get_template
 from quantdesk.strategy.validation import validate_preset
 
@@ -64,12 +70,6 @@ class LiveDeploymentSpec:
     lookback_days: int = 10
     initial_capital: float = 100000.0
     risk_config: LiveRiskConfig = field(default_factory=LiveRiskConfig)
-
-
-def _coerce_strategy_config(cfg: StrategyConfig | dict[str, Any]) -> StrategyConfig:
-    raw = cfg.to_dict() if isinstance(cfg, StrategyConfig) else cfg
-    validated = validate_preset(raw)
-    return StrategyConfig.from_dict(validated)
 
 
 def _normalize_bars_df(df: pd.DataFrame) -> pd.DataFrame:
@@ -164,8 +164,13 @@ def closed_bars(
     if last.tzinfo is not None:
         last = last.tz_convert(_IST).tz_localize(None)
     if delta >= pd.Timedelta(hours=20):
-        close_ts = last.normalize() + pd.Timedelta(hours=15, minutes=30)
-        if last.hour > 15 or (last.hour == 15 and last.minute >= 30):
+        try:
+            from quantdesk.costs.trading_rules import clock_hour_minute
+            close_hour, close_minute = clock_hour_minute("daily_bar_close", "15:30")
+        except Exception:  # noqa: BLE001
+            close_hour, close_minute = 15, 30
+        close_ts = last.normalize() + pd.Timedelta(hours=close_hour, minutes=close_minute)
+        if last.hour > close_hour or (last.hour == close_hour and last.minute >= close_minute):
             close_ts = last
     else:
         close_ts = last + delta
@@ -294,7 +299,7 @@ def evaluate_strategy_on_bars(
     bar_interval: str | None = None,
     now: datetime | None = None,
 ) -> dict[str, Any]:
-    """Run ``cfg`` via ``build_strategy_code`` + ``Backtest`` and inspect the latest bar's signal.
+    """Run ``cfg`` via the shared strategy source and ``Backtest`` on the latest bar.
 
     Uses ``finalize_trades=False`` so orders emitted on the final completed bar ``len(df) - 1``
     remain visible in ``strategy.orders`` while active open positions stay in ``strategy.position``.
@@ -335,8 +340,8 @@ def evaluate_strategy_on_bars(
     try:
         from backtesting import Backtest
 
-        cfg_obj = _coerce_strategy_config(cfg)
-        code = build_strategy_code(cfg_obj)
+        cfg_obj = load_shared_strategy(cfg)
+        code = shared_strategy_code(cfg_obj)
         strat_cls = compile_strategy(code)
 
         bt = Backtest(
@@ -632,10 +637,14 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--product", default="MIS", choices=("MIS", "CNC", "NRML"), help="Order product.")
     parser.add_argument("--host-url", default="", help="OpenAlgo host URL (default: env or http://127.0.0.1:5000).")
     parser.add_argument("--webhook-url", default="", help="Optional webhook URL for signal alerts.")
-    parser.add_argument("--daily-loss-limit", type=float, default=5000.0)
-    parser.add_argument("--max-trades", type=int, default=10)
-    parser.add_argument("--max-positions", type=int, default=3)
-    parser.add_argument("--cooldown-seconds", type=int, default=60)
+    parser.add_argument("--daily-loss-limit", type=float, default=None,
+                        help="Daily max loss in INR. Default: Settings (5000).")
+    parser.add_argument("--max-trades", type=int, default=None,
+                        help="Max trades per day. Default: Settings (10).")
+    parser.add_argument("--max-positions", type=int, default=None,
+                        help="Max open positions. Default: Settings (3).")
+    parser.add_argument("--cooldown-seconds", type=int, default=None,
+                        help="Seconds between orders. Default: Settings (60).")
     parser.add_argument("--poll-seconds", type=float, default=60.0)
     parser.add_argument("--live-confirmed", action="store_true", help="Required explicit opt-in for --mode live.")
     parser.add_argument("--once", action="store_true", help="Run a single evaluation cycle and exit.")
@@ -651,6 +660,8 @@ def main(argv: list[str] | None = None) -> int:
     api_key = os.getenv("OPENALGO_API_KEY", "")
 
     client = OpenAlgoClient(host_url=host_url, api_key=api_key)
+    from quantdesk.costs.trading_rules import live_risk_defaults
+    limits = live_risk_defaults()
     spec = LiveDeploymentSpec(
         strategy_cfg=cfg_dict,
         symbol=args.symbol,
@@ -660,10 +671,10 @@ def main(argv: list[str] | None = None) -> int:
         product=args.product,
         risk_config=LiveRiskConfig(
             execution_mode=args.mode,
-            daily_loss_limit=args.daily_loss_limit,
-            max_trades_per_day=args.max_trades,
-            max_open_positions=args.max_positions,
-            cooldown_seconds=args.cooldown_seconds,
+            daily_loss_limit=limits["daily_loss_limit"] if args.daily_loss_limit is None else args.daily_loss_limit,
+            max_trades_per_day=limits["max_trades_per_day"] if args.max_trades is None else args.max_trades,
+            max_open_positions=limits["max_open_positions"] if args.max_positions is None else args.max_positions,
+            cooldown_seconds=limits["cooldown_seconds"] if args.cooldown_seconds is None else args.cooldown_seconds,
             live_confirmed=bool(args.live_confirmed),
         ),
     )

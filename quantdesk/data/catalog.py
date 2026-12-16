@@ -22,7 +22,7 @@ from quantdesk.config import DEFAULT_DATA_DIR
 from quantdesk.core import db
 from quantdesk.core.logging import get_logger
 from quantdesk.data.loader import clear_cache, load_ohlcv, normalize_timestamps
-from quantdesk.data.quality import load_nse_holidays, validate
+from quantdesk.data.quality import effective_holidays, validate
 from quantdesk.data.resample import resample_dataframe
 from quantdesk.data.saver import primary_path, save_frame
 
@@ -385,7 +385,7 @@ def _confirmed_empty_days(start, end, bars: pd.DataFrame, failed_ranges) -> set[
     present: set[date] = set()
     if bars is not None and not bars.empty and "Timestamp" in bars.columns:
         present = set(pd.to_datetime(bars["Timestamp"], errors="coerce").dropna().dt.date)
-    holidays = load_nse_holidays()
+    holidays = effective_holidays()
     empty: set[date] = set()
     for stamp in pd.bdate_range(start_d, end_d):
         day = stamp.date()
@@ -414,7 +414,7 @@ def first_missing_trading_day(df: pd.DataFrame, target_end, known_empty=None) ->
     first = min(present)
     if end < first:
         return None
-    holidays = load_nse_holidays()
+    holidays = effective_holidays()
     for stamp in pd.bdate_range(first, end):
         day = stamp.date()
         if day in holidays or day in remembered or day in present:

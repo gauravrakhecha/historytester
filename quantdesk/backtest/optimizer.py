@@ -29,6 +29,12 @@ import pandas as pd
 PSR_OBJECTIVE = "__PSR__"
 
 
+def default_n_trials() -> int:
+    """Optimiser trial count from Settings (50 until that rule is edited)."""
+    from quantdesk.costs.trading_rules import optimizer_trials
+    return int(optimizer_trials())
+
+
 def _trial_sharpe_and_psr(res):
     """Per-period (daily) Sharpe, PSR, and the daily returns for one finished trial."""
     from quantdesk.backtest import metrics

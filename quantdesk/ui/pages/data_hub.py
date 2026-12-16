@@ -218,10 +218,10 @@ def _render_openalgo_tab(ctx) -> None:
     k2.metric("Ping Latency", f"{lat:.1f} ms" if isinstance(lat, (int, float)) else "—")
     k3.metric("Connected Broker", status.get("broker") or "—")
     if status.get("ping_ok"):
-        mode_lbl = "Sandbox" if status.get("analyzer_active") else (status.get("mode") or "Live")
+        mode_lbl = "Paper" if status.get("analyzer_active") else "Live"
     else:
         mode_lbl = status.get("mode") or "Unknown"
-    k4.metric("Sandbox / Live", mode_lbl)
+    k4.metric("Paper / Live", mode_lbl)
     sidecar_lbl = (
         "Running"
         if status.get("sidecar_running")

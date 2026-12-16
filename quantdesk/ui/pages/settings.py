@@ -10,6 +10,7 @@ import streamlit as st
 
 from quantdesk.core import settings_repo
 from quantdesk.costs import india
+from quantdesk.ui.pages import settings_rules
 
 
 def _parse_float(raw: str, label: str, *, min_val: float | None = None, min_inclusive: bool = True,
@@ -119,7 +120,11 @@ def render(ctx):
                     )
                     st.success("Settings saved successfully!")
 
+    settings_rules.render_backtest_restore()
     _render_india_charges()
+    settings_rules.render_trading_rules()
+    settings_rules.render_instrument_rules()
+    settings_rules.render_exchange()
 
 
 def _editor_frame(segments: dict, fields: tuple[str, ...]) -> pd.DataFrame:
@@ -149,7 +154,10 @@ def _render_india_charges() -> None:
         "Schedules are chosen by the trade date, so a backtest of 2024 still uses the rates "
         "in force then. Broker presets set order brokerage. A broker's DP (₹ per scrip, before GST) "
         "replaces the schedule DP on equity-delivery sells; leave the broker DP blank to use the schedule. "
-        "The legacy brokerage fraction above is not used for these runs."
+        "The legacy brokerage fraction above is not used for these runs. "
+        "BSE Futures and BSE Options are SENSEX and BANKEX: seeded exchange charge nil on "
+        "index futures and ₹3,250 per crore of premium on those options (BSE notice 20240927-37). "
+        "NSE Futures and Options are unchanged."
     )
     if "qd_charge_cfg" not in st.session_state:
         st.session_state["qd_charge_cfg"] = india.load_charge_config()
@@ -170,7 +178,17 @@ def _render_india_charges() -> None:
         value=str(sched.get("effective_from") or ""),
         key=f"sched_from_{gen}_{picked}",
     )
+    effective_to = st.text_input(
+        "Effective to (YYYY-MM-DD, blank = still open)",
+        value=str(sched.get("effective_to") or ""),
+        key=f"sched_to_{gen}_{picked}",
+    )
     rate_df = _editor_frame(sched.get("segments") or {}, india.RATE_FIELDS)
+    rate_df["exch_slabs"] = [
+        "" if not (sched.get("segments") or {}).get(seg, {}).get("exch_slabs")
+        else __import__("json").dumps((sched.get("segments") or {}).get(seg, {}).get("exch_slabs"), separators=(",", ":"))
+        for seg in india.SEGMENTS
+    ]
     edited_rates = st.data_editor(
         rate_df,
         key=f"sched_grid_{gen}_{picked}",
@@ -186,7 +204,33 @@ def _render_india_charges() -> None:
             "sebi": st.column_config.TextColumn("SEBI"),
             "gst": st.column_config.TextColumn("GST"),
             "dp": st.column_config.TextColumn("DP ₹ / scrip"),
+            "exch_slabs": st.column_config.TextColumn("Exchange slabs JSON"),
         },
+    )
+    st.markdown("**BSE option exchange history**")
+    st.caption(
+        "These rows replace only the BSE Futures and BSE Options exchange charge between "
+        "their dates. NSE rows stay on the schedule above. Slabs are a JSON list of "
+        '`{"upto","rate"}`. Leave upto blank on the last slab. '
+        "A trade uses the flat options rate unless the backtest passes monthly turnover "
+        "and nearest-expiry."
+    )
+    history_rows = cfg.get("bse_option_schedules") or []
+    history_df = pd.DataFrame(history_rows) if history_rows else pd.DataFrame(
+        columns=["id", "effective_from", "effective_to", "futures_exch", "options_exch", "exch_slabs", "note"]
+    )
+    for col in ("id", "effective_from", "effective_to", "futures_exch", "options_exch", "exch_slabs", "note"):
+        if col not in history_df.columns:
+            history_df[col] = ""
+    history_df["exch_slabs"] = history_df["exch_slabs"].map(
+        lambda v: v if isinstance(v, str) else ("" if not v else __import__("json").dumps(v, separators=(",", ":")))
+    )
+    edited_history = st.data_editor(
+        history_df[["id", "effective_from", "effective_to", "futures_exch", "options_exch", "exch_slabs", "note"]],
+        key=f"bse_hist_{gen}",
+        hide_index=True,
+        num_rows="dynamic",
+        width="stretch",
     )
 
     st.markdown("**Add a schedule** for a new circular. It starts as a copy of this one.")
@@ -231,7 +275,7 @@ def _render_india_charges() -> None:
     add_broker = nb2.button("Add broker", key=f"add_broker_btn_{gen}")
     drop_broker = st.button("Remove selected broker", key=f"del_broker_{gen}", disabled=len(brokers) <= 1)
 
-    c_save, c_reset, c_export = st.columns(3)
+    c_save, c_reset, c_export, c_csv = st.columns(4)
     save_clicked = c_save.button("Save charges", type="primary", key=f"save_charges_{gen}")
     reset_clicked = c_reset.button("Reset to defaults", key=f"reset_charges_{gen}")
     c_export.download_button(
@@ -241,15 +285,50 @@ def _render_india_charges() -> None:
         mime="application/json",
         key=f"export_charges_{gen}",
     )
+    c_csv.download_button(
+        "Export rates CSV",
+        data=india.export_charge_schedules_csv(cfg),
+        file_name="india_charge_schedules.csv",
+        mime="text/csv",
+        key=f"export_charges_csv_{gen}",
+    )
     uploaded = st.file_uploader("Import charges JSON", type=["json"], key=f"import_charges_{gen}")
     import_clicked = st.button("Apply imported JSON", key=f"apply_import_{gen}", disabled=uploaded is None)
 
     def _commit_editors() -> None:
         old_from = str(sched.get("effective_from") or "")
         sched["effective_from"] = effective.strip()
+        sched["effective_to"] = effective_to.strip()
         if str(sched.get("id") or "") == old_from:
             sched["id"] = sched["effective_from"]
         sched["segments"] = _apply_frame(edited_rates, india.RATE_FIELDS)
+        if "exch_slabs" in edited_rates.columns:
+            import json as _json
+            for _, rate_row in edited_rates.iterrows():
+                seg_name = str(rate_row["segment"])
+                raw_slabs = str(rate_row.get("exch_slabs") or "").strip()
+                if raw_slabs in {"", "[]", "nan"}:
+                    sched["segments"].setdefault(seg_name, {}).pop("exch_slabs", None)
+                else:
+                    sched["segments"].setdefault(seg_name, {})["exch_slabs"] = _json.loads(raw_slabs)
+        import json as _json
+        history = []
+        for _, hist_row in edited_history.iterrows():
+            if not str(hist_row.get("effective_from") or "").strip():
+                continue
+            item = {
+                "id": str(hist_row.get("id") or "").strip(),
+                "effective_from": str(hist_row.get("effective_from") or "").strip(),
+                "effective_to": str(hist_row.get("effective_to") or "").strip(),
+                "futures_exch": str(hist_row.get("futures_exch") or "").strip(),
+                "options_exch": str(hist_row.get("options_exch") or "").strip(),
+                "note": str(hist_row.get("note") or "").strip(),
+            }
+            raw_slabs = str(hist_row.get("exch_slabs") or "").strip()
+            if raw_slabs not in {"", "[]", "nan"}:
+                item["exch_slabs"] = _json.loads(raw_slabs)
+            history.append(item)
+        cfg["bse_option_schedules"] = history
         broker["label"] = broker_label.strip()
         broker["dp"] = broker_dp.strip()
         broker["segments"] = _apply_frame(edited_broker, ("kind", "cap", "pct"))

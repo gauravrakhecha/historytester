@@ -19,14 +19,24 @@ from quantdesk.data.quality import validate as _validate_quality
 from quantdesk.strategy.compiler import compile_strategy
 
 
+def _block_threshold() -> float:
+    """Quality block cutoff from Settings, falling back to the config constant."""
+    try:
+        from quantdesk.costs.trading_rules import quality_block_threshold
+        return float(quality_block_threshold())
+    except Exception:  # noqa: BLE001
+        return float(QUALITY_BLOCK_THRESHOLD)
+
+
 def _enforce_quality(df: pd.DataFrame) -> None:
     """Standing-rule gate inside the engine so EVERY caller is protected (not just UI/worker)."""
     frame = df.reset_index() if df.index.name == "Timestamp" else df
     q = _validate_quality(frame)
-    if q["quality_score"] < QUALITY_BLOCK_THRESHOLD:
+    block = _block_threshold()
+    if q["quality_score"] < block:
         raise ValueError(
             f"Data quality {q['quality_score']}/100 is below the block threshold "
-            f"({QUALITY_BLOCK_THRESHOLD}); refusing to backtest. Issues: {', '.join(q['issues']) or 'n/a'}"
+            f"({block}); refusing to backtest. Issues: {', '.join(q['issues']) or 'n/a'}"
         )
 
 
@@ -84,7 +94,7 @@ def run_single(
     optimize_mode: Optional[str] = None,
     opt_kwargs: Optional[dict] = None,
     maximize: Optional[str] = None,
-    n_trials: int = 50,
+    n_trials: int | None = None,
     oos_fraction: float = 0.3,
     progress_cb: Optional[Callable[[float, str], None]] = None,
 ):
@@ -100,6 +110,9 @@ def run_single(
     If the OOS tail is too small, it falls back to a full-period optimise (``info['no_oos']``).
     """
     _enforce_quality(df)
+    if n_trials is None:
+        from quantdesk.costs.trading_rules import optimizer_trials
+        n_trials = optimizer_trials()
 
     def _mk(frame):
         return make_backtest(frame, code, init_cash, total_commission, margin,
