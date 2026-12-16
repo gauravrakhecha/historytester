@@ -23,7 +23,7 @@ Engines read the settings layer:
 - Walk-forward: the same option lookups, and the purge flat time from the instrument square-off (global rule when the table has none). Trial count from trading rules when omitted.
 - Optimiser: `optimizer.default_n_trials`.
 - Paper and live: `trading_rules.live_risk_defaults`, which `LiveRiskConfig` and `signal_runner` use when a limit is not passed on the command line. Orders still go through the existing OpenAlgo adapter.
-- Robustness (not in this tree): `trading_rules.robustness_thresholds`.
+- Robustness: `trading_rules.robustness_thresholds`. The panel passes or fails min OOS retention, max drawdown, min trades, min Sharpe, and plateau score against those saved values.
 
 A saved instrument table replaces the embedded seed for lookups. Until you save one, `reference_source` status stays the date-specific check in `reference.py`. After you save, that status is the verified flag on the row.
 
@@ -41,4 +41,4 @@ A saved instrument table replaces the embedded seed for lookups. Until you save 
 - **Data-quality penalty weights** (how many points a hole or a bad bar costs). The warn and block cutoffs are settings. The weights are the scoring model.
 - **Walk-forward efficiency** (out-of-sample return divided by in-sample return) and the rule that the purge is the longer of the time stop and the flat. The flat time and the default window count are settings.
 - **Broker credentials, host URLs, and order routing.** Not part of this screen. Live orders stay on the existing OpenAlgo adapter.
-- **Robustness panel and the paper-trading report** from the other pull requests. They are not in this tree. The readers above are what they should call.
+- **The robustness panel and the paper/live runner** read `robustness_thresholds` and `live_risk_defaults`. Orders stay on the existing OpenAlgo adapter.

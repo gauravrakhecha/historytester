@@ -258,6 +258,7 @@ python tests/verify_features.py
 ## Optimiser robustness panel
 
 - Every grid and Optuna run reports CSCV probability of backtest overfitting, deflated Sharpe (grid trial count = configurations evaluated), net profit and profit factor without the top 1, 3 and 5 trades, slippage stress at 0, 1 and 2 points per side, in-sample versus out-of-sample for every grid point on the existing split, and a parameter-plateau score.
+- Pass and fail on that panel use Settings → trading rules → robustness thresholds (`min_oos_retention`, `max_drawdown_pct`, `min_trades`, `min_sharpe`, `plateau_score`).
 
 ## OpenAlgo execution adapter
 

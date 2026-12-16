@@ -742,7 +742,155 @@ def assess(
             "formula": PLATEAU_FORMULA,
             "reason": f"Plateau score failed: {exc}",
         }
+    try:
+        report["gates"] = judge(report, stats)
+    except Exception as exc:  # noqa: BLE001 — a threshold lookup must not blank the panel
+        report["gates"] = {"checks": [], "reason": f"Robustness thresholds failed: {exc}"}
     return report
+
+
+def _stats_get(stats, key):
+    if stats is None:
+        return None
+    try:
+        return stats.get(key)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _oos_retention(report) -> tuple[Optional[float], Optional[str]]:
+    """Out-of-sample ÷ in-sample on the point with the highest in-sample value."""
+    iso = (report or {}).get("is_oos") or {}
+    rows = []
+    for row in iso.get("rows") or []:
+        is_v = _finite(row.get("in_sample"))
+        oos_v = _finite(row.get("out_of_sample"))
+        if is_v is None or oos_v is None:
+            continue
+        rows.append((is_v, oos_v))
+    if not rows:
+        return None, iso.get("reason") or "In-sample versus out-of-sample rows are not on this run."
+    is_v, oos_v = max(rows, key=lambda pair: pair[0])
+    if is_v <= 0:
+        return None, "OOS retention needs a positive in-sample value on the chosen point."
+    return oos_v / is_v, None
+
+
+def judge(report, stats=None, thresholds=None) -> dict:
+    """Compare a robustness report with Settings thresholds.
+
+    ``thresholds`` defaults to
+    :func:`quantdesk.costs.trading_rules.robustness_thresholds`. A missing
+    metric is ``passed: None`` with a reason. It is not counted as a failure
+    and it is not replaced with a stand-in number.
+    """
+    if thresholds is None:
+        try:
+            from quantdesk.costs.trading_rules import robustness_thresholds
+            thresholds = robustness_thresholds()
+        except Exception:  # noqa: BLE001
+            thresholds = {
+                "min_oos_retention": 0.5,
+                "max_drawdown_pct": 25.0,
+                "min_trades": 30,
+                "min_sharpe": 0.5,
+                "plateau_score": 0.6,
+            }
+    checks = []
+
+    retention, retention_reason = _oos_retention(report or {})
+    limit = float(thresholds["min_oos_retention"])
+    checks.append({
+        "name": "min_oos_retention",
+        "threshold": limit,
+        "actual": retention,
+        "passed": None if retention is None else retention >= limit,
+        "reason": retention_reason,
+    })
+
+    drawdown = _finite(_stats_get(stats, "Max. Drawdown [%]"))
+    limit = float(thresholds["max_drawdown_pct"])
+    if drawdown is None:
+        checks.append({
+            "name": "max_drawdown_pct",
+            "threshold": limit,
+            "actual": None,
+            "passed": None,
+            "reason": "Max drawdown is not on this run.",
+        })
+    else:
+        magnitude = abs(drawdown)
+        checks.append({
+            "name": "max_drawdown_pct",
+            "threshold": limit,
+            "actual": magnitude,
+            "passed": magnitude <= limit,
+            "reason": None,
+        })
+
+    trades = _finite(_stats_get(stats, "# Trades"))
+    if trades is None:
+        trades = _finite(((report or {}).get("ex_top_trades") or {}).get("num_trades"))
+    limit = int(thresholds["min_trades"])
+    if trades is None:
+        checks.append({
+            "name": "min_trades",
+            "threshold": limit,
+            "actual": None,
+            "passed": None,
+            "reason": "Trade count is not on this run.",
+        })
+    else:
+        checks.append({
+            "name": "min_trades",
+            "threshold": limit,
+            "actual": trades,
+            "passed": trades >= limit,
+            "reason": None,
+        })
+
+    sharpe = _finite(_stats_get(stats, "Sharpe Ratio"))
+    if sharpe is None:
+        sharpe = _finite(((report or {}).get("deflated_sharpe") or {}).get("sr"))
+    limit = float(thresholds["min_sharpe"])
+    if sharpe is None:
+        checks.append({
+            "name": "min_sharpe",
+            "threshold": limit,
+            "actual": None,
+            "passed": None,
+            "reason": "Sharpe ratio is not on this run.",
+        })
+    else:
+        checks.append({
+            "name": "min_sharpe",
+            "threshold": limit,
+            "actual": sharpe,
+            "passed": sharpe >= limit,
+            "reason": None,
+        })
+
+    plateau = (report or {}).get("plateau") or {}
+    score = _finite(plateau.get("value"))
+    limit = float(thresholds["plateau_score"])
+    if score is None:
+        checks.append({
+            "name": "plateau_score",
+            "threshold": limit,
+            "actual": None,
+            "passed": None,
+            "reason": plateau.get("reason") or "Plateau score is not on this run.",
+        })
+    else:
+        checks.append({
+            "name": "plateau_score",
+            "threshold": limit,
+            "actual": score,
+            "passed": score >= limit,
+            "reason": None,
+        })
+
+    return {"thresholds": dict(thresholds), "checks": checks}
 
 
 def _export_value(value, reason: Optional[str]):
@@ -798,4 +946,13 @@ def export_fields(report: Optional[dict]) -> dict:
             {"metric": iso.get("metric"), "rows": iso.get("rows") or []},
             default=str,
         )
+    gates = report.get("gates") or {}
+    if gates.get("checks"):
+        parts = []
+        for check in gates["checks"]:
+            flag = {True: "pass", False: "fail"}.get(check.get("passed"), "unavailable")
+            parts.append(f"{check.get('name')}={flag}")
+        fields["Robustness gates"] = "; ".join(parts)
+    elif gates.get("reason"):
+        fields["Robustness gates"] = gates["reason"]
     return fields

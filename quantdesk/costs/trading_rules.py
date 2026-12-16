@@ -1,9 +1,8 @@
 """User-tunable trading behaviour, stored like ``india_charges_json``.
 
 An empty settings value means the defaults below. Engines call the readers in
-this module instead of module constants. Robustness (PR #4) and the paper/live
-order path (PR #5) are not on this branch; :func:`robustness_thresholds` and
-:func:`live_risk_defaults` are the lookups those modules should use.
+this module instead of module constants. The robustness panel and the paper/live
+order path read :func:`robustness_thresholds` and :func:`live_risk_defaults`.
 
 The index backtest's flat commission and slippage fraction stay on the existing
 Settings keys ``brokerage_commission`` and ``slippage`` (see
@@ -368,7 +367,7 @@ def extra_holiday_dates() -> set[date]:
 
 
 def robustness_thresholds() -> dict:
-    """Thresholds for the robustness panel (that module is not on this branch).
+    """Thresholds the robustness panel uses to pass or fail a run.
 
     Keys: ``min_oos_retention``, ``max_drawdown_pct``, ``min_trades``,
     ``min_sharpe``, ``plateau_score``.
@@ -385,9 +384,10 @@ def robustness_thresholds() -> dict:
 
 
 def live_risk_defaults() -> dict:
-    """Paper and live runner limits. The order path itself is not on this branch.
+    """Paper and live runner limits.
 
-    ``LiveRiskConfig`` and ``signal_runner`` on this branch already read these.
+    ``LiveRiskConfig`` and ``signal_runner`` read these when a flag is omitted.
+    Orders still go through the existing OpenAlgo adapter.
     """
     return {
         "daily_loss_limit": _float_field("live_daily_loss_limit", 5000.0),
