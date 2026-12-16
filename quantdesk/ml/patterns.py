@@ -160,9 +160,9 @@ def mine_patterns(
     raw_features: Optional[List[str]] = None,
     source_col: str = "Source",
     time_col: str = "EntryTime",
-    sample_floor: int = ML_SAMPLE_FLOOR,
-    holdout_frac: float = ML_HOLDOUT_FRAC,
-    fdr_alpha: float = ML_FDR_ALPHA,
+    sample_floor: int | None = None,
+    holdout_frac: float | None = None,
+    fdr_alpha: float | None = None,
     k_folds: int = 0,
     random_state: int = 42,
 ) -> dict:
@@ -175,8 +175,10 @@ def mine_patterns(
     source_col : column identifying each trade's source instrument (added by ``batch.extract_trades``).
     time_col : column used to time-order trades for the holdout (falls back to row order if absent).
     sample_floor : minimum OUT-OF-SAMPLE matches for a rule to be eligible for promotion.
+        Omit to use the Settings value.
     holdout_frac : fraction of (time-ordered) trades reserved as the OOS test set.
-    fdr_alpha : Benjamini-Hochberg target false-discovery rate.
+        Omit to use the Settings value.
+    fdr_alpha : Benjamini-Hochberg target false-discovery rate. Omit to use Settings.
     k_folds : if >= 2, use anchored walk-forward CV (``TimeSeriesSplit``) instead of one holdout;
         candidate rules are pooled across folds before the significance gate.
 
@@ -185,6 +187,22 @@ def mine_patterns(
     OOS), ``candidate_rules`` (exploratory), ``n_train``/``n_test``, ``validation`` label,
     and ``error``/``warning``.
     """
+    if sample_floor is None or holdout_frac is None or fdr_alpha is None:
+        try:
+            from quantdesk.costs.trading_rules import ml_defaults
+            chosen = ml_defaults()
+        except Exception:  # noqa: BLE001
+            chosen = {
+                "sample_floor": ML_SAMPLE_FLOOR,
+                "holdout_frac": ML_HOLDOUT_FRAC,
+                "fdr_alpha": ML_FDR_ALPHA,
+            }
+        if sample_floor is None:
+            sample_floor = int(chosen["sample_floor"])
+        if holdout_frac is None:
+            holdout_frac = float(chosen["holdout_frac"])
+        if fdr_alpha is None:
+            fdr_alpha = float(chosen["fdr_alpha"])
     out = {
         "feature_cols": [],
         "baseline_win_rate": None,

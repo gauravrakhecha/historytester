@@ -81,7 +81,7 @@ Local research, backtesting, charting, optimization, results, and dry-run featur
 | | `📁 Local Data Converter` | Import/normalize local CSV & Parquet OHLCV files (`+05:30` / naive IST) |
 | | `🗄️ Download Logs` | Inspect downloaded files recorded in `downloads_log` |
 | | `🛠️ Data Management` | Rebuild DB catalog from disk (`recovery.py`) & backup management |
-| | `⚙️ Settings` | Default brokerage, slippage, margin, capital, Parquet/CSV folders |
+| | `⚙️ Settings` | Brokerage, slippage, paths, India charges, instrument rules, trading rules |
 | **Research & Backtest** | `🛠️ Strategy Builder` | **Builder v2:** Simple/Pro modes, 31 indicators + Custom Formula, grouped rules, lookbacks, templates & plain-English summary |
 | | `📈 Strategy & Indicator Plotter` | Signal inspection sheet & interactive multi-panel OpenAlgo / Plotly chart |
 | | `🚀 Backtester` | Single run, WFO, Optuna/Grid OOS optimizer, Folder Batch Mode, Monte Carlo, QuantStats & India tax export |
@@ -258,3 +258,13 @@ python tests/verify_features.py
 ## OpenAlgo execution adapter
 
 - Every in-process OpenAlgo call goes through `OpenAlgoAdapter` in `quantdesk/execution/openalgo_adapter.py`, written against OpenAlgo **2.0.4.2** (REST `/api/v1`). Symbol exits never call account-wide `/api/v1/closeposition`.
+
+## BSE charges and index reference tables
+
+- SENSEX and BANKEX futures and options use BSE rows in the India charge schedules (NSE Futures and Options are unchanged). Pre-1 Oct 2024 BSE option exchange slabs are an editable overlay that does not move the NSE totals. `quantdesk.costs.reference` gives dated lot size, expiry weekday and strike step for NIFTY, BANKNIFTY, FINNIFTY, SENSEX and BANKEX (`docs/bse-charges-and-reference.md`).
+- Lot size, expiry, strike step, tick, freeze, session and square-off are editable in Settings, including new underlyings, without a code change (`docs/trading-rules-settings.md`).
+
+## Options premium backtests
+
+- Signals on the index or futures fill on expired option premiums (nearest weekly, ATM/ITM/OTM, intraday exits, dated lots, India charges including BSE). See `docs/options-premium-backtests.md`.
+- Walk-forward on those premiums uses the Backtester's anchored and rolling windows when Execute on options is on. The purge gap is the longer of the exit time stop and the session flat at 15:15, so no trade spans an in-sample/out-of-sample split.
