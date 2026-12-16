@@ -262,3 +262,4 @@ python tests/verify_features.py
 ## Options premium backtests
 
 - Signals on the index or futures fill on expired option premiums (nearest weekly, ATM/ITM/OTM, intraday exits, dated lots, India charges including BSE). See `docs/options-premium-backtests.md`.
+- Walk-forward on those premiums uses the Backtester's anchored and rolling windows when Execute on options is on. The purge gap is the longer of the exit time stop and the session flat at 15:15, so no trade spans an in-sample/out-of-sample split.

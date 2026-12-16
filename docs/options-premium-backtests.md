@@ -37,7 +37,7 @@ Paths are built once per premium file. Each exit spec then scans the same NumPy 
 
 ## UI
 
-- **Backtester.** Checkbox **Execute on options**. The compiled strategy is the signal. The premium folder is the fill. The index optimizer is not used on this path. **Compare an exit grid** scores several exits on one path build. **Sync Upstox expired premiums** runs only after a click, and only with the Upstox session already open on this machine. The token is not written into the page error text.
+- **Backtester.** Checkbox **Execute on options**. The compiled strategy is the signal. The premium folder is the fill. The index optimizer is not used on this path. **Compare an exit grid** scores several exits on one path build. **Walk-forward** is the same Backtester section: with Execute on options on, its Window type control (Anchored or Rolling) re-scores those exits on each in-sample slice and trades the frozen exit out of sample. The purge gap is the longer of the exit time stop (`time_bars`) and the session flat at 15:15 (the longest same-day index distance from the first bar to the last bar still before 15:15), measured in underlying bars, so no trade spans the split. **Sync Upstox expired premiums** runs only after a click, and only with the Upstox session already open on this machine. The token is not written into the page error text.
 - **Strategy Builder.** The same fields, under **Execute on options**, saved on the session for the Backtester.
 
 ## Tests
