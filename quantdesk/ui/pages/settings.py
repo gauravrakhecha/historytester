@@ -149,7 +149,10 @@ def _render_india_charges() -> None:
         "Schedules are chosen by the trade date, so a backtest of 2024 still uses the rates "
         "in force then. Broker presets set order brokerage. A broker's DP (₹ per scrip, before GST) "
         "replaces the schedule DP on equity-delivery sells; leave the broker DP blank to use the schedule. "
-        "The legacy brokerage fraction above is not used for these runs."
+        "The legacy brokerage fraction above is not used for these runs. "
+        "BSE Futures and BSE Options are SENSEX and BANKEX: seeded exchange charge nil on "
+        "index futures and ₹3,250 per crore of premium on those options (BSE notice 20240927-37). "
+        "NSE Futures and Options are unchanged."
     )
     if "qd_charge_cfg" not in st.session_state:
         st.session_state["qd_charge_cfg"] = india.load_charge_config()

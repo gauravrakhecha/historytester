@@ -28,6 +28,17 @@ Brokerage presets (per executed order):
   cash-segment ceiling); intraday min(₹20, 0.1%); futures min(₹20, 0.05%); options ₹20.
   DP ₹20 + GST per scrip on a delivery sell day (configurable).
 
+**BSE (SENSEX and BANKEX).** ``Futures`` and ``Options`` stay the NSE rows. ``BSE Futures``
+and ``BSE Options`` use the same STT, stamp, SEBI and GST as the NSE row in that schedule,
+and the same broker preset as NSE futures or options. The exchange charge is the BSE one:
+index futures nil, and SENSEX and BANKEX options ₹3,250 per crore of premium (0.000325),
+from BSE notice 20240927-37 effective 2024-10-01. These two schedules already apply the
+post-2024-10-01 NSE picture to earlier trade dates, so the BSE rows do the same. Earlier
+BSE slabs are not seeded here; see ``docs/bse-charges-and-reference.md``.
+
+``"SENSEX"`` and ``"BANKEX"`` select ``BSE Options``. ``"SENSEX Futures"`` and
+``"BANKEX Futures"`` select ``BSE Futures``.
+
 Exercise STT is not part of a normal premium round-trip. Use
 :func:`options_exercise_stt` or ``include_exercise=True``.
 """
@@ -42,7 +53,19 @@ from typing import Dict, Optional
 
 import pandas as pd
 
-SEGMENTS = ["Equity Intraday", "Equity Delivery", "Futures", "Options"]
+SEGMENTS = [
+    "Equity Intraday",
+    "Equity Delivery",
+    "Futures",
+    "Options",
+    "BSE Futures",
+    "BSE Options",
+]
+# Segments added after the first editable-charges release. Older saved JSON is
+# completed with these on load and save; a missing NSE segment is still an error.
+_NEW_SEGMENTS = ("BSE Futures", "BSE Options")
+_BROKER_SEGMENT_FROM = {"BSE Futures": "Futures", "BSE Options": "Options"}
+_OPTION_SEGMENTS = frozenset({"Options", "BSE Options"})
 PRESET_LABELS = ["Zerodha", "Upstox"]
 SETTINGS_KEY = "india_charges_json"
 BROKERAGE_KINDS = ("zero", "flat", "cap_pct")
@@ -60,12 +83,19 @@ _EXCH = {
     "Equity Delivery": _D("0.0000307"),
     "Futures": _D("0.0000183"),
     "Options": _D("0.0003553"),
+    # BSE notice 20240927-37 (2024-09-27), effective 2024-10-01: index futures nil;
+    # SENSEX and BANKEX options ₹3,250 per crore of premium. No IPFT on these rows.
+    "BSE Futures": _D("0"),
+    "BSE Options": _D("0.000325"),
 }
 _STAMP = {
     "Equity Intraday": _D("0.00003"),
     "Equity Delivery": _D("0.00015"),
     "Futures": _D("0.00002"),
     "Options": _D("0.00003"),
+    # Same stamp rates as NSE F&O (Indian Stamp Act Schedule I Article 56A).
+    "BSE Futures": _D("0.00002"),
+    "BSE Options": _D("0.00003"),
 }
 
 # (stt_buy, stt_sell, exercise_stt) — exercise applies to options intrinsic value only.
@@ -74,12 +104,16 @@ _STT_PRE = {
     "Equity Delivery": (_D("0.001"), _D("0.001"), _D("0")),
     "Futures": (_D("0"), _D("0.0002"), _D("0")),
     "Options": (_D("0"), _D("0.001"), _D("0.00125")),
+    "BSE Futures": (_D("0"), _D("0.0002"), _D("0")),
+    "BSE Options": (_D("0"), _D("0.001"), _D("0.00125")),
 }
 _STT_POST = {
     "Equity Intraday": (_D("0"), _D("0.00025"), _D("0")),
     "Equity Delivery": (_D("0.001"), _D("0.001"), _D("0")),
     "Futures": (_D("0"), _D("0.0005"), _D("0")),
     "Options": (_D("0"), _D("0.0015"), _D("0.0015")),
+    "BSE Futures": (_D("0"), _D("0.0005"), _D("0")),
+    "BSE Options": (_D("0"), _D("0.0015"), _D("0.0015")),
 }
 
 # kind: zero | flat | cap_pct. cap_pct charges min(cap, pct * order value).
@@ -89,6 +123,8 @@ _PRESETS = {
         "Equity Delivery": ("zero", _D("0"), _D("0")),
         "Futures": ("cap_pct", _D("20"), _D("0.0003")),
         "Options": ("flat", _D("20"), _D("0")),
+        "BSE Futures": ("cap_pct", _D("20"), _D("0.0003")),
+        "BSE Options": ("flat", _D("20"), _D("0")),
         "dp": _D("0"),
     },
     "upstox": {
@@ -96,6 +132,8 @@ _PRESETS = {
         "Equity Delivery": ("flat", _D("20"), _D("0")),
         "Futures": ("cap_pct", _D("20"), _D("0.0005")),
         "Options": ("flat", _D("20"), _D("0")),
+        "BSE Futures": ("cap_pct", _D("20"), _D("0.0005")),
+        "BSE Options": ("flat", _D("20"), _D("0")),
         "dp": _D("20"),
     },
 }
@@ -113,6 +151,18 @@ _SEGMENT_ALIASES = {
     "options": "Options",
     "equity options": "Options",
     "option": "Options",
+    "bse futures": "BSE Futures",
+    "bfo futures": "BSE Futures",
+    "bfo_fut": "BSE Futures",
+    "sensex futures": "BSE Futures",
+    "bankex futures": "BSE Futures",
+    "bse options": "BSE Options",
+    "bfo options": "BSE Options",
+    "bfo_opt": "BSE Options",
+    "sensex options": "BSE Options",
+    "bankex options": "BSE Options",
+    "sensex": "BSE Options",
+    "bankex": "BSE Options",
 }
 
 
@@ -187,6 +237,58 @@ def default_charge_config() -> dict:
             "upstox": _broker_block(_PRESETS["upstox"], "Upstox"),
         },
     }
+
+
+def _default_segments_as_of(effective_from, defaults: dict) -> dict:
+    chosen = defaults["schedules"][0]["segments"]
+    raw = str(effective_from or "")
+    for sched in defaults["schedules"]:
+        if str(sched.get("effective_from") or "") <= raw:
+            chosen = sched["segments"]
+    return chosen
+
+
+def _complete_charge_config(cfg: dict) -> dict:
+    """Copy BSE segments onto a config saved before those rows existed.
+
+    Statutory BSE rates come from the seeded schedule in force on that effective
+    date. Brokerage is copied from the same broker's NSE futures or options row
+    when the user had customised it, and otherwise from the Zerodha preset.
+    Existing segment values are left as they are. The caller's dict is not mutated.
+    """
+    if not isinstance(cfg, dict):
+        return cfg
+    out = copy.deepcopy(cfg)
+    defaults = default_charge_config()
+    schedules = out.get("schedules")
+    if isinstance(schedules, list):
+        for sched in schedules:
+            if not isinstance(sched, dict):
+                continue
+            segments = sched.get("segments")
+            if not isinstance(segments, dict):
+                continue
+            donor = _default_segments_as_of(sched.get("effective_from"), defaults)
+            for seg in _NEW_SEGMENTS:
+                if seg not in segments and seg in donor:
+                    segments[seg] = copy.deepcopy(donor[seg])
+    brokers = out.get("brokers")
+    if isinstance(brokers, dict):
+        fallback = defaults["brokers"]["zerodha"]["segments"]
+        for broker in brokers.values():
+            if not isinstance(broker, dict):
+                continue
+            segments = broker.get("segments")
+            if not isinstance(segments, dict):
+                continue
+            for seg, sibling in _BROKER_SEGMENT_FROM.items():
+                if seg in segments:
+                    continue
+                if sibling in segments:
+                    segments[seg] = copy.deepcopy(segments[sibling])
+                else:
+                    segments[seg] = copy.deepcopy(fallback[seg])
+    return out
 
 
 def _dec(value, field: str) -> tuple[Decimal | None, str | None]:
@@ -307,6 +409,7 @@ def load_charge_config() -> dict:
         data = json.loads(raw)
     except (TypeError, ValueError):
         return default_charge_config()
+    data = _complete_charge_config(data)
     if validate_charge_config(data):
         return default_charge_config()
     return data
@@ -314,6 +417,7 @@ def load_charge_config() -> dict:
 
 def save_charge_config(cfg: dict) -> list[str]:
     """Persist ``cfg``. Returns validation errors and writes nothing when they are present."""
+    cfg = _complete_charge_config(cfg)
     errors = validate_charge_config(cfg)
     if errors:
         return errors
@@ -338,6 +442,7 @@ def import_charge_config_json(text: str) -> tuple[dict | None, list[str]]:
         data = json.loads(text)
     except (TypeError, ValueError) as exc:
         return None, [f"JSON could not be parsed: {exc}"]
+    data = _complete_charge_config(data)
     errors = validate_charge_config(data)
     if errors:
         return None, errors
@@ -466,12 +571,14 @@ def default_dp(preset: str, segment: str, trade_date=None, cfg: dict | None = No
     return _q(raw)
 
 
-def options_exercise_stt(intrinsic_value, trade_date=None) -> float:
+def options_exercise_stt(intrinsic_value, trade_date=None, *, segment: str = "Options") -> float:
     """STT on an exercised option: rate × intrinsic value (settlement), not premium.
 
     0.125% before 2026-04-01 and 0.15% from that date (Upstox statutory table).
+    ``segment`` selects the options row (``Options`` or ``BSE Options``). The seeded
+    schedules use the same exercise rate on both.
     """
-    return float(_rates("Options", trade_date)["exercise_stt"] * _q(intrinsic_value))
+    return float(_rates(segment, trade_date)["exercise_stt"] * _q(intrinsic_value))
 
 
 def _blank() -> Dict[str, Decimal]:
@@ -497,7 +604,7 @@ def _compute_decimal(
     r = _rates(seg, trade_date)
     bv, sv = _q(buy_value), _q(sell_value)
     stt = r["stt_buy"] * bv + r["stt_sell"] * sv
-    if include_exercise and seg == "Options":
+    if include_exercise and seg in _OPTION_SEGMENTS:
         stt += r["exercise_stt"] * _q(intrinsic_value or 0)
     stamp = r["stamp_buy"] * bv
     exch = r["exch"] * (bv + sv)
