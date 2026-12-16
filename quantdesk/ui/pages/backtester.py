@@ -33,7 +33,7 @@ from quantdesk.backtest.options_premium import (
 )
 from quantdesk.data.option_premiums import PremiumStore, UpstoxExpiredSource, sync_premiums
 from quantdesk.backtest.optimizer import PSR_OBJECTIVE
-from quantdesk.config import QUALITY_BLOCK_THRESHOLD, QUALITY_WARN_THRESHOLD
+from quantdesk.costs.trading_rules import quality_block_threshold, quality_warn_threshold, optimizer_trials, wfo_windows
 from quantdesk.core import db, settings_repo
 from quantdesk.core import reproducibility as repro
 from quantdesk.core.db import get_download_history
@@ -74,12 +74,14 @@ def _quality_gate(df) -> tuple[bool, dict]:
     """Run the data-quality gate (#3). Returns (ok_to_run, report). Blocks below the threshold."""
     q = validate_quality(df.reset_index() if df.index.name == "Timestamp" else df)
     score = q["quality_score"]
-    if score < QUALITY_BLOCK_THRESHOLD:
-        st.error(f"⛔ Data quality {score}/100 is below the block threshold ({QUALITY_BLOCK_THRESHOLD}). "
+    block_at = quality_block_threshold()
+    warn_at = quality_warn_threshold()
+    if score < block_at:
+        st.error(f"⛔ Data quality {score}/100 is below the block threshold ({block_at}). "
                  f"Issues: {', '.join(q['issues']) or 'n/a'}. Fix/redownload the data before backtesting.")
         return False, q
-    if score < QUALITY_WARN_THRESHOLD:
-        st.warning(f"⚠️ Data quality {score}/100 (below {QUALITY_WARN_THRESHOLD}). "
+    if score < warn_at:
+        st.warning(f"⚠️ Data quality {score}/100 (below {warn_at}). "
                    f"Results may be unreliable. Issues: {', '.join(q['issues']) or 'n/a'}.")
     else:
         st.caption(f"✅ Data quality: {score}/100")
@@ -211,14 +213,14 @@ def _render_walk_forward(selected_file, code, opt_kwargs, maximize_key, opt_mode
         st.info("Tick at least one parameter to optimize (above) to enable walk-forward.")
         return
     w1, w2, w3 = st.columns(3)
-    n_windows = w1.number_input("Windows", 2, 12, 4, key="wf_windows")
+    n_windows = w1.number_input("Windows", 2, 12, int(wfo_windows()), key="wf_windows")
     oos_frac = w2.slider("OOS fraction (total)", 0.2, 0.6, 0.4, step=0.05, key="wf_oos")
     anchored = w3.selectbox("Window type", ["Anchored", "Rolling"], key="wf_anchor") == "Anchored"
     if options_mode:
         st.caption(
             "Anchored windows grow from the first bar. Rolling windows keep a fixed in-sample length. "
             "Each window re-picks the option exit on its in-sample premiums and trades that exit on the "
-            "next unseen slice. The purge gap is the longer of the exit time stop and the session flat at 15:15."
+            "next unseen slice. The purge gap is the longer of the exit time stop and the square-off in Settings (default 15:15)."
         )
     if not st.button("Run Walk-Forward (slower)", width="stretch"):
         return
@@ -581,14 +583,16 @@ def _render_single(ctx, history):
 
     st.subheader("Optimizer Settings")
     enable_optimizer = st.checkbox("Enable Grid Search Optimizer")
-    opt_kwargs_dynamic, opt_maximize, opt_mode, n_trials = {}, "", "", 50
+    opt_kwargs_dynamic, opt_maximize, opt_mode, n_trials = {}, "", "", int(optimizer_trials())
 
     if enable_optimizer:
         st.info("Select parameters to optimize. The backtester simulates combinations to find the most profitable settings.")
         opt_mode = st.radio("Optimization Engine", ["Optuna (AI Bayesian Search - Recommended)", "Grid Search (Exhaustive)"], horizontal=True)
         if opt_mode.startswith("Optuna"):
             st.caption("Optuna uses ML to find profitable parameters in a fraction of the time.")
-            n_trials = st.number_input("Number of AI Trials (Guesses)", min_value=10, value=50, max_value=1000)
+            n_trials = st.number_input(
+                "Number of AI Trials (Guesses)", min_value=10, value=int(optimizer_trials()), max_value=1000,
+            )
 
         optimizable = _build_optimizable()
         st.markdown("### Select Parameters to Optimize")

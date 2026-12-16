@@ -21,6 +21,7 @@ quantdesk/
   core/
     db.py                            Centralized SQLite WAL layer (downloads_log, bulk_templates, backtests, settings, ml_patterns)
     settings_repo.py                 Cached settings repository + backtest_params()
+    settings_io.py                   Import/export of settings JSON, excluding secrets and broker hosts
     logging.py                       Rotating logger + per-run JSON error reports (.workflow/errors/)
     cache.py                         Streamlit/headless-safe cache decorator
     reproducibility.py               SHA reproducibility hashes for dataset, config, strategy, code
@@ -35,6 +36,9 @@ quantdesk/
     catalog.py                       Coverage catalog, provisional-bar-safe incremental top-up, bulk ZIP export
   costs/
     india.py                         Decimal India statutory fees (STT, stamp, exchange, SEBI, brokerage, GST)
+    reference.py                     Dated lot, expiry weekday and strike step (OpenAlgo MIT seed)
+    instruments.py                   Settings rows for those tables, plus tick, freeze, session, square-off
+    trading_rules.py                 Settings for session clocks, option/optimiser/live/robustness defaults
   brokers/
     base.py                          Rate-limit/auth exception hierarchy (RetryableError, NonRetryableError)
     upstox.py                        Upstox async historical candles + expired options chain endpoints

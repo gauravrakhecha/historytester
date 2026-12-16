@@ -62,6 +62,21 @@ def load_nse_holidays(path: str | None = None) -> frozenset:
     return frozenset(out)
 
 
+def effective_holidays(path: str | None = None) -> frozenset:
+    """Published NSE holidays plus any extra dates from Settings.
+
+    Extras are additive. A Settings edit cannot remove a date from the file,
+    so the quality gate cannot be talked out of a real holiday.
+    """
+    found = set(load_nse_holidays(path))
+    try:
+        from quantdesk.costs.trading_rules import extra_holiday_dates
+        found.update(extra_holiday_dates())
+    except Exception:  # noqa: BLE001
+        pass
+    return frozenset(found)
+
+
 def _expected_trading_days(days_present: set, holidays: frozenset) -> int:
     """Count of expected NSE trading days (Mon-Fri minus holidays) spanning the data."""
     if len(days_present) < 2:
@@ -147,9 +162,10 @@ def validate(df: pd.DataFrame, interval: str | None = None) -> dict:
     if "Timestamp" in df.columns:
         ts = pd.to_datetime(df["Timestamp"], errors="coerce").dropna()
         days_present = set(ts.dt.date)
-        holidays = load_nse_holidays()
-        if holidays and days_present:
-            max_holiday_year = max(d.year for d in holidays)
+        file_holidays = load_nse_holidays()
+        holidays = effective_holidays()
+        if file_holidays and days_present:
+            max_holiday_year = max(d.year for d in file_holidays)
             uncovered_years = sorted({d.year for d in days_present if d.year > max_holiday_year})
             if uncovered_years:
                 years_str = ", ".join(str(y) for y in uncovered_years)

@@ -19,21 +19,27 @@ The exchange figures were read from BSE notice 20240927-37 (27 Sep 2024, effecti
 
 A round trip of 75 units, premium buy 120 / sell 150, Zerodha, is ₹66.50977 on 2025-06-02 and ₹72.13477 on 2026-05-04. The NSE option row for the same inputs stays ₹67.2337885 and ₹72.8587885. The NSE regression totals in `tests/test_charges_in_equity.py` (including options ₹65.1072062 and futures ₹932.852911 on 2026-04-01) are unchanged. Schedule ids stay `pre-2026-04-01` and `2026-04-01`.
 
-### Earlier BSE slabs, recorded and not applied
+### Earlier BSE slabs, seeded as an editable overlay
 
-OpenAlgo Python SDK 2.4.1 (`openalgo.backtest` cost schedules) has more BSE exchange history than these two schedules. This change did not re-read the notices below. The figures are OpenAlgo's, and they are **unverified** here:
+OpenAlgo Python SDK 2.4.1 (`openalgo.backtest` cost schedules) has more BSE exchange history than the two STT schedules. Those figures are now `bse_option_schedules` on the charge config (Settings, and `india.bse_option_schedule_for`). They replace only the BSE Futures and BSE Options exchange charge on the dates they cover. They are not extra entries in `schedules`, so `schedules[0]` stays `pre-2026-04-01`, `schedules[1]` stays `2026-04-01`, and `schedule_for` on 2026-03-31 and 2026-04-01 is unchanged. NSE rows are not copied onto the overlay, so an NSE round trip on a date inside a BSE window still uses the STT schedule already in force.
+
+The notices below were not re-read for this change. The figures are OpenAlgo's, and they are **unverified** here. Edit or delete the rows in Settings; an empty list turns the overlay off and every date uses the BSE exchange rate on the STT schedule.
 
 | OpenAlgo schedule | BSE index futures exchange | SENSEX/BANKEX options exchange |
 |---|---|---|
 | IN-2020-07-01 through IN-2022-05-01 | 0 | 0 |
 | IN-2022-05-02 through IN-2023-10-31 | 0 | 0.00005 (₹500 / crore) |
-| IN-2023-11-01 through IN-2024-05-12 | 0 | 0.000375 (₹3,750 / crore) |
+| IN-2023-11-01 through IN-2024-05-12 | 0 | flat 0.00005; nearest-expiry SENSEX slabs 0.00005 then 0.000375 |
 | IN-2024-05-13 through IN-2024-09-30 | 0 | 0.000495 (₹4,950 / crore) |
 | IN-2024-10-01 onward | 0 | 0.000325 (₹3,250 / crore) |
 
 OpenAlgo's note on IN-2023-11-01 says BSE notice 20231020-46 charged nearest-expiry SENSEX options by monthly premium slabs (₹500 per crore up to ₹3 crore a month, then ₹3,750) and left other SENSEX expiries and BANKEX options at ₹500 per crore, and that the ₹3,750 row overcharges the other expiries. Notice 20240927-37 cites 20231020-46 and 20240430-42 and replaces the SENSEX and BANKEX option fee from 2024-10-01.
 
-Charging ₹3,250 per crore on a trade date before 2024-10-01 contradicts those earlier notices. The seeded `pre-2026-04-01` schedule still does that, because that schedule already applies the post-2024-10-01 NSE exchange totals to every earlier trade date. Inserting an older schedule with different NSE exchange rates would have changed NSE round-trip totals. The NSE rows were left as they are. A saved `india_charges_json` document that predates the BSE segments keeps its NSE edits; the missing BSE rows are filled from these seeds on load.
+The flat `options_exch` is what a trade pays when `nearest_expiry` is left false. On `bse-opt-2023-11-01` that flat rate is ₹500 per crore, which is also the rate OpenAlgo records for other SENSEX expiries and for BANKEX. Pass `monthly_turnover` and `nearest_expiry=True` to select the slab (₹500 per crore up to ₹3 crore of monthly premium, then ₹3,750). Dates before 2020-07-01 are not covered by the overlay, so they still use the main schedule's ₹3,250 rate: the open `pre-2026-04-01` schedule has no earlier end, and giving it one would have been a second schedule with the same effective-from.
+
+From 2024-10-01 the overlay has ended. SENSEX and BANKEX options use the ₹3,250 rate on the STT schedule. The NSE reference totals, including options ₹65.1072062 and futures ₹932.852911 on 2026-04-01, are unchanged.
+
+A saved `india_charges_json` document that predates the BSE segments keeps its NSE edits; the missing BSE rows are filled from these seeds on load. A document with no `bse_option_schedules` key receives this overlay on load. Saving an empty list keeps the overlay off.
 
 ## Reference tables
 
