@@ -140,13 +140,22 @@ def _render_validation(stats, info) -> None:
               help="Daily Sharpe behind PSR/DSR (not annualized).")
     c2.metric("Probabilistic Sharpe", _fmt_prob(vs["psr"]),
               help="P(true Sharpe > 0) given sample length, skew and fat tails. ≥95% is strong.")
-    if meta is not None and not pd.isna(vs["dsr"]):
+    rob_dsr = ((meta or {}).get("robustness") or {}).get("deflated_sharpe") or {}
+    if meta is not None and rob_dsr.get("value") is not None and not pd.isna(rob_dsr.get("value")):
+        c3.metric("Deflated Sharpe", _fmt_prob(rob_dsr["value"]),
+                  help=rob_dsr.get("detail") or (
+                      f"PSR deflated for the {rob_dsr.get('n_trials', n_trials)} configurations "
+                      "evaluated — corrects best-of-N selection bias. ≥95% = the edge likely survives the search."
+                  ))
+    elif meta is not None and rob_dsr.get("reason"):
+        c3.metric("Deflated Sharpe", "Unavailable", help=rob_dsr["reason"])
+    elif meta is not None and not pd.isna(vs["dsr"]):
         c3.metric("Deflated Sharpe", _fmt_prob(vs["dsr"]),
                   help=f"PSR deflated for the {n_trials} configurations tried — corrects best-of-N "
                        "selection bias. ≥95% = the edge likely survives the search.")
     elif meta is not None:
-        c3.metric("Deflated Sharpe", "Optuna only",
-                  help="DSR needs each trial's Sharpe — use the Optuna engine to compute it.")
+        c3.metric("Deflated Sharpe", "Unavailable",
+                  help="Deflated Sharpe needs a Sharpe for at least two evaluated configurations.")
     if not pd.isna(vs["psr"]) and vs["psr"] < 0.90:
         st.caption("⚠️ PSR below 90% — this Sharpe isn't yet statistically convincing (short/noisy sample).")
 
@@ -163,6 +172,179 @@ def _render_validation(stats, info) -> None:
                              width="stretch")
             else:
                 st.info("No parameter-stability surface available for this run.")
+
+
+def _fmt_money(value) -> str:
+    if value is None or pd.isna(value):
+        return "—"
+    return f"₹{float(value):,.2f}"
+
+
+def _fmt_pf(value) -> str:
+    if value is None or pd.isna(value):
+        return "—"
+    return f"{float(value):.3f}"
+
+
+def _render_robustness(info) -> None:
+    """Robustness panel for every optimiser run (grid and Optuna)."""
+    meta = (info or {}).get("opt_meta") or {}
+    rob = meta.get("robustness")
+    if not rob:
+        return
+    st.markdown("##### Robustness panel")
+    if rob.get("error") and "pbo" not in rob:
+        st.info(rob["error"])
+        return
+    st.caption(
+        "Measured on the sample the optimiser searched (the in-sample window when a split is used). "
+        "The per-point table also scores every grid point on the existing out-of-sample tail. "
+        "A metric that cannot be computed states why, instead of a stand-in number."
+    )
+    pbo = rob.get("pbo") or {}
+    dsr = rob.get("deflated_sharpe") or {}
+    plateau = rob.get("plateau") or {}
+    c1, c2, c3 = st.columns(3)
+
+    def _prob_metric(col, label, payload, help_ok):
+        if payload.get("value") is None or pd.isna(payload.get("value")):
+            col.metric(label, "Unavailable", help=payload.get("reason") or "Unavailable")
+        else:
+            col.metric(label, _fmt_prob(payload["value"]), help=help_ok)
+
+    _prob_metric(
+        c1, "PBO (CSCV)", pbo,
+        "Probability of backtest overfitting (Bailey, López de Prado). "
+        "Higher means the in-sample winner usually ranks below the median out of sample.",
+    )
+    _prob_metric(
+        c2, "Deflated Sharpe", dsr,
+        dsr.get("detail") or "Deflated Sharpe of the selected configuration.",
+    )
+    if plateau.get("value") is None or pd.isna(plateau.get("value")):
+        c3.metric("Plateau score", "Unavailable", help=plateau.get("reason") or "Unavailable")
+    else:
+        c3.metric(
+            "Plateau score",
+            f"{float(plateau['value']):.2f}",
+            help=f"{plateau.get('close_neighbours', 0)} of {plateau.get('adjacent_neighbours', 0)} "
+                 "adjacent neighbours stay within 10% of the chosen objective.",
+        )
+    for label, payload in (
+        ("Probability of backtest overfitting", pbo),
+        ("Deflated Sharpe", dsr),
+        ("Plateau score", plateau),
+    ):
+        if payload.get("value") is None or (isinstance(payload.get("value"), float) and pd.isna(payload.get("value"))):
+            if payload.get("reason"):
+                st.info(f"{label}: {payload['reason']}")
+    if plateau.get("formula"):
+        st.caption(f"Plateau formula: {plateau['formula']}")
+
+    ex = rob.get("ex_top_trades") or {}
+    st.markdown("**Net profit and profit factor without the top trades**")
+    if ex.get("reason") and not ex.get("by_n"):
+        st.info(ex["reason"])
+    else:
+        rows = []
+        base_pf = ex.get("baseline_profit_factor")
+        rows.append({
+            "Excluded": "none",
+            "Net profit": _fmt_money(ex.get("baseline_net")),
+            "Profit factor": _fmt_pf(base_pf) if base_pf is not None else (ex.get("baseline_profit_factor_reason") or "—"),
+        })
+        for n in ("1", "3", "5"):
+            row = (ex.get("by_n") or {}).get(n) or {}
+            if row.get("net_profit") is None:
+                rows.append({
+                    "Excluded": f"top {n} by PnL",
+                    "Net profit": row.get("reason") or "Unavailable",
+                    "Profit factor": row.get("reason") or "Unavailable",
+                })
+            else:
+                rows.append({
+                    "Excluded": f"top {n} by PnL",
+                    "Net profit": _fmt_money(row.get("net_profit")),
+                    "Profit factor": _fmt_pf(row.get("profit_factor")) if row.get("profit_factor") is not None else (row.get("reason") or "—"),
+                })
+        st.dataframe(pd.DataFrame(rows).set_index("Excluded"), width="stretch")
+
+    slip = rob.get("slippage_stress") or {}
+    st.markdown("**Slippage stress (0, 1 and 2 points per side)**")
+    if slip.get("reason"):
+        st.info(slip["reason"])
+    else:
+        if slip.get("unit"):
+            st.caption(
+                f"{slip['unit']}. Reference price (median close) ₹{float(slip.get('reference_price') or 0):,.4f}."
+            )
+        slip_rows = []
+        for row in slip.get("rows") or []:
+            if row.get("net_profit") is None and row.get("reason"):
+                slip_rows.append({
+                    "Points per side": row.get("points_per_side"),
+                    "Spread": row.get("spread"),
+                    "Net profit": row.get("reason"),
+                    "Profit factor": row.get("reason"),
+                    "Return [%]": "—",
+                    "Trades": "—",
+                })
+            else:
+                slip_rows.append({
+                    "Points per side": row.get("points_per_side"),
+                    "Spread": None if row.get("spread") is None else round(float(row["spread"]), 8),
+                    "Net profit": _fmt_money(row.get("net_profit")),
+                    "Profit factor": _fmt_pf(row.get("profit_factor")) if row.get("profit_factor") is not None else (row.get("reason") or "—"),
+                    "Return [%]": "—" if row.get("return_pct") is None else round(float(row["return_pct"]), 3),
+                    "Trades": row.get("num_trades"),
+                })
+        st.dataframe(pd.DataFrame(slip_rows).set_index("Points per side"), width="stretch")
+
+    iso = rob.get("is_oos") or {}
+    metric_name = iso.get("metric") or "Objective"
+    st.markdown(f"**In-sample vs out-of-sample ({metric_name}) for every grid point**")
+    if iso.get("reason"):
+        st.info(iso["reason"])
+    else:
+        table_rows = []
+        for row in iso.get("rows") or []:
+            params = row.get("params") or {}
+            item = {k: v for k, v in params.items()}
+            item["In-sample"] = row.get("in_sample") if row.get("in_sample") is not None else (row.get("reason") or "—")
+            item["Out-of-sample"] = row.get("out_of_sample") if row.get("out_of_sample") is not None else (row.get("reason") or "—")
+            table_rows.append(item)
+        table = pd.DataFrame(table_rows)
+        st.dataframe(table, width="stretch")
+        both = [
+            r for r in (iso.get("rows") or [])
+            if r.get("in_sample") is not None and r.get("out_of_sample") is not None
+        ]
+        if len(both) >= 2:
+            import plotly.graph_objects as go
+            fig = go.Figure(go.Scatter(
+                x=[r["in_sample"] for r in both],
+                y=[r["out_of_sample"] for r in both],
+                mode="markers",
+                text=[str(r.get("params")) for r in both],
+                hovertemplate="IS %{x:.4g}<br>OOS %{y:.4g}<br>%{text}<extra></extra>",
+            ))
+            fig.update_layout(
+                xaxis_title=f"In-sample {metric_name}",
+                yaxis_title=f"Out-of-sample {metric_name}",
+                height=360,
+                margin=dict(l=40, r=20, t=30, b=40),
+            )
+            st.plotly_chart(fig, width="stretch")
+
+
+def _apply_robustness_export(stats, info) -> None:
+    """Add robustness fields onto the stats series the existing JSON export already saves."""
+    rob = ((info or {}).get("opt_meta") or {}).get("robustness")
+    if not rob:
+        return
+    from quantdesk.backtest.robustness import export_fields
+    for key, value in export_fields(rob).items():
+        stats[key] = value
 
 
 def _render_monte_carlo(trades, init_cash: float) -> None:
@@ -684,9 +866,11 @@ def _render_single(ctx, history):
                     )
                     _render_isoos(info)  # #1 IS/OOS comparison for optimized runs
                     _render_validation(stats, info)  # #C PSR/DSR + parameter stability
+                    _render_robustness(info)  # PBO, grid DSR, ex-top trades, slippage, per-point IS/OOS, plateau
 
                     st.subheader("Performance Metrics")
                     stats["Return (Ann.) [%]"] = metrics.annualized_return(stats)
+                    _apply_robustness_export(stats, info)
                     strat_instance = stats["_strategy"]
                     clean_stats = metrics.clean_stats_series(stats, init_cash, strat_instance)
                     sm = metrics.extract_scalar_metrics(stats)  # #5 incl. buried metrics
