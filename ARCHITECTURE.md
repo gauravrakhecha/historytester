@@ -6,7 +6,7 @@ This document explains how **QuantDesk v9.0** is structured, how data and execut
 
 1. **One concern per package.** Data ingestion/cataloging, broker HTTP adapters, no-code strategy compilation, risk/cost modeling, backtesting/optimization, ML rule mining, OpenAlgo canvas visualization, live execution, and Streamlit UI pages live in separate subpackages.
 2. **Backend never imports Streamlit.** Everything under `quantdesk/` outside `quantdesk/ui/` (except optional Streamlit cache shims in `core/cache.py` guarded by script-context detection) runs cleanly inside headless scripts, multiprocessing workers, CI tests, and optional Flask endpoints.
-3. **Zero core dependency on OpenAlgo.** QuantDesk never imports `openalgo` in core strategy, backtest, data, risk, or live modules. It bundles `openalgo-charts` v2.7.5 (Apache-2.0) locally for offline canvas rendering and communicates with OpenAlgo Web / OpenAlgo Desktop strictly over its HTTP JSON v1 contract (`127.0.0.1:5000`).
+3. **Zero core dependency on OpenAlgo.** QuantDesk never imports `openalgo` in core strategy, backtest, data, risk, or live modules. It bundles `openalgo-charts` v2.7.5 (Apache-2.0) locally for offline canvas rendering and communicates with OpenAlgo Web / OpenAlgo Desktop strictly over its HTTP JSON v1 contract (`127.0.0.1:5000`). Every one of those calls goes through `quantdesk.execution.openalgo_adapter` (OpenAlgo **2.0.4.2**, REST `/api/v1`).
 4. **AST-sandboxed strategy pipeline & parity.** Every strategy passes `validate_preset()` and `assert_safe_ast()`, and `Custom Formula` blocks pass `assert_safe_formula()` before compilation. Vectorized helpers preserve mathematical parity with baseline implementations (`tests/test_parity.py`).
 5. **Nothing user-owned is hard-coded.** Paths, broker credentials, capital, brokerage/slippage, and OpenAlgo endpoints come from `quantdesk/config.py`, SQLite `settings`, or gitignored `.env`.
 
@@ -21,6 +21,7 @@ quantdesk/
   core/
     db.py                            Centralized SQLite WAL layer (downloads_log, bulk_templates, backtests, settings, ml_patterns)
     settings_repo.py                 Cached settings repository + backtest_params()
+    settings_io.py                   Import/export of settings JSON, excluding secrets and broker hosts
     logging.py                       Rotating logger + per-run JSON error reports (.workflow/errors/)
     cache.py                         Streamlit/headless-safe cache decorator
     reproducibility.py               SHA reproducibility hashes for dataset, config, strategy, code
@@ -35,10 +36,13 @@ quantdesk/
     catalog.py                       Coverage catalog, provisional-bar-safe incremental top-up, bulk ZIP export
   costs/
     india.py                         Decimal India statutory fees (STT, stamp, exchange, SEBI, brokerage, GST)
+    reference.py                     Dated lot, expiry weekday and strike step (OpenAlgo MIT seed)
+    instruments.py                   Settings rows for those tables, plus tick, freeze, session, square-off
+    trading_rules.py                 Settings for session clocks, option/optimiser/live/robustness defaults
   brokers/
     base.py                          Rate-limit/auth exception hierarchy (RetryableError, NonRetryableError)
     upstox.py                        Upstox async historical candles + expired options chain endpoints
-    openalgo.py                      Strict Marshmallow OpenAlgo REST v1 adapter (/history, /search, /ping, /analyzer)
+    openalgo.py                      Exchange/URL helpers and download shaping; HTTP is in execution/openalgo_adapter. Strict Marshmallow OpenAlgo REST v1 adapter (/history, /search, /ping, /analyzer)
     zerodha.py / dhan.py             Legacy direct adapters retained for backward test coverage
     downloader.py                    Async chunked downloader with semaphore, exponential backoff + jitter
   risk/
@@ -53,13 +57,15 @@ quantdesk/
     validation.py                    Preset validator + AST sandbox + formula safety checks
     presets.py                       Safe JSON save/load/delete under strategies/ & indicator_presets/
     openalgo_export.py               Standalone secret-free OpenAlgo Python bot exporter
+    shared.py                        One strategy definition for backtest, analyzer paper, and live
   backtest/
     engine.py                        Single backtest & OOS optimization orchestration + quality gate
     optimizer.py                     Optuna Bayesian & Grid Search parameter optimizer
-    wfo.py                           Walk-Forward Optimization (anchored/rolling IS -> OOS stitch)
+    wfo.py                           Walk-forward (anchored/rolling), including options-premium folds with a 15:15 purge
     batch.py                         Parallel folder batch backtester + feature extraction + DB logging
     worker.py                        Spawn-safe ProcessPoolExecutor worker
     metrics.py                       PSR/DSR, Monte Carlo bootstrap, MAE/MFE/R-multiple, India tax breakdown CSV
+    robustness.py                    Optimiser robustness panel; pass/fail uses trading_rules.robustness_thresholds
   ml/
     patterns.py                      XGBoost importance + OOS holdout/k-fold Wilson & BH-FDR rule mining
   viz/
@@ -67,8 +73,11 @@ quantdesk/
     openalgo_chart.py                Offline OpenAlgo HTML/JS chart adapter (overlays, panels, markers)
     openalgo_terminal.py             Pro Chart Terminal (Bar Replay HUD, linked Equity/DD, Trade Focus PriceLines)
     charts.py                        Plotly multi-panel charts & re-exports
+  execution/
+    openalgo_adapter.py              Sole OpenAlgo REST client (API 2.0.4.2, /api/v1). Symbol-scoped exits only.
+    paper.py                         Analyzer paper cycle and paper-vs-backtest fill report
   live/
-    openalgo_client.py               Strict Marshmallow REST client (/funds, /orderbook, /positionbook, /tradebook, /placeorder)
+    openalgo_client.py               Compatibility facade over execution/openalgo_adapter. Strict Marshmallow REST client (/funds, /orderbook, /positionbook, /tradebook, /placeorder)
     risk_guard.py                    Pre-trade kill switches (daily max loss, max trades, max open positions, cooldown, live confirm)
     signal_runner.py                 Parity signal evaluator, isolated step/daemon runner, webhook alerts, JSONL event log
   integrations/

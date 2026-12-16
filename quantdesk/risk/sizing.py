@@ -73,5 +73,38 @@ def kelly_fraction(win_rate: float, payoff_ratio: float) -> float:
 
 
 def half_kelly_fraction(win_rate: float, payoff_ratio: float) -> float:
-    """Half-Kelly — the common, lower-variance default (Kelly/2)."""
+    """Half-Kelly — the common, lower-variance default (Kelly/2).
+
+    A strictly positive edge stays strictly positive. Callers must not round this
+    to a fixed handful of decimals: ``round(0.00005, 4)`` is 0 and wipes the size.
+    """
     return kelly_fraction(win_rate, payoff_ratio) / 2.0
+
+
+def kelly_qty(equity: float, fraction: float, price: float, lot_size: int = 1) -> int:
+    """Deploy ``fraction`` of equity (×0.99 cash buffer) as whole lots.
+
+    Uses :class:`~decimal.Decimal` so values that are an exact integer number of
+    shares (for example ``100000 * 0.01 * 0.99 / 9.9 == 100``) are not floored to
+    the previous share by binary float division. A positive fraction that buys
+    less than one lot still returns one lot — it is never rounded down to 0.
+    A non-positive fraction returns one lot (the warm-up / no-edge minimum).
+    """
+    from decimal import Decimal, ROUND_DOWN
+
+    lot = max(1, int(lot_size or 1))
+    if not _safe(equity, price):
+        return lot
+    try:
+        frac = float(fraction)
+    except (TypeError, ValueError):
+        return lot
+    if not math.isfinite(frac) or frac <= 0:
+        return lot
+    raw = (Decimal(str(equity)) * Decimal(str(frac)) * Decimal("0.99")) / Decimal(str(price))
+    # Snap values that are a float-hair under an integer (1.999999999) up before flooring.
+    snapped = raw + Decimal("1e-9")
+    shares = int(snapped.to_integral_value(rounding=ROUND_DOWN))
+    if shares < lot:
+        return lot
+    return shares - (shares % lot)

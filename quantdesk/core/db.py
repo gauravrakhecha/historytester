@@ -66,12 +66,22 @@ _BACKTEST_EXTRA_COLS = {
 _initialised = False
 
 
+_DOWNLOAD_EXTRA_COLS = {
+    "corp_actions": "INTEGER",  # 1 if this file was adjusted for splits/dividends/rights
+    "empty_days": "TEXT",       # comma-separated dates fetched and confirmed to have no bars
+}
+
+
 def _migrate(conn) -> None:
-    """Add any missing backtests columns (idempotent)."""
+    """Add any missing columns (idempotent)."""
     existing = {r[1] for r in conn.execute("PRAGMA table_info(backtests)").fetchall()}
     for col, typ in _BACKTEST_EXTRA_COLS.items():
         if col not in existing:
             conn.execute(f"ALTER TABLE backtests ADD COLUMN {col} {typ}")
+    downloads = {r[1] for r in conn.execute("PRAGMA table_info(downloads_log)").fetchall()}
+    for col, typ in _DOWNLOAD_EXTRA_COLS.items():
+        if col not in downloads:
+            conn.execute(f"ALTER TABLE downloads_log ADD COLUMN {col} {typ}")
 
 
 @contextmanager
@@ -122,17 +132,111 @@ def insert_backtest(row: dict) -> None:
 
 
 # --- download log -----------------------------------------------------------
-def log_download(broker, symbol, key, interval, start, end, path) -> None:
+def _canonical_interval(interval) -> str:
+    """Lazy import so ``catalog`` and ``db`` can call each other without an import cycle."""
+    from quantdesk.data.catalog import canonical_interval_label
+    return canonical_interval_label(interval)
+
+
+def log_download(broker, symbol, key, interval, start, end, path, *, corp_actions=None, empty_days=None) -> None:
+    """Insert one download-log row. Interval text is stored in canonical form (``15Minute``)."""
     try:
+        init_db()
         with connect() as conn:
             conn.execute(
                 """INSERT INTO downloads_log
-                   (broker, symbol, instrument_key, interval, start_date, end_date, file_path)
-                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
-                (broker, symbol, str(key), interval, str(start), str(end), path),
+                   (broker, symbol, instrument_key, interval, start_date, end_date, file_path,
+                    corp_actions, empty_days)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    broker, symbol, str(key), _canonical_interval(interval),
+                    str(start), str(end), path, corp_actions, empty_days,
+                ),
             )
     except Exception as e:  # noqa: BLE001 — mirror original best-effort logging
         print(f"DB Log Error: {e}")
+
+
+def upsert_download(
+    broker,
+    symbol,
+    key,
+    interval,
+    start,
+    end,
+    path,
+    *,
+    corp_actions=None,
+    empty_days=None,
+    match_paths=None,
+    insert_if_missing: bool = True,
+) -> str | None:
+    """Update the existing dataset row, or insert one when this is a new file.
+
+    Matches on the previous/new ``file_path`` first, then on broker + symbol + canonical
+    interval. Other log rows that point at the same file are removed so a top-up does
+    not leave a duplicate. Returns ``"updated"``, ``"inserted"``, or ``None`` when
+    nothing was inserted because ``insert_if_missing`` is false.
+    """
+    try:
+        init_db()
+        canon = _canonical_interval(interval)
+        paths = []
+        for candidate in list(match_paths or []) + [path]:
+            text = str(candidate or "").strip()
+            if text and text not in paths:
+                paths.append(text)
+        with connect() as conn:
+            row_id = None
+            for candidate in paths:
+                found = conn.execute(
+                    "SELECT id FROM downloads_log WHERE file_path = ? ORDER BY id DESC LIMIT 1",
+                    (candidate,),
+                ).fetchone()
+                if found:
+                    row_id = found[0]
+                    break
+            if row_id is None:
+                for rid, stored in conn.execute(
+                    "SELECT id, interval FROM downloads_log WHERE broker = ? AND symbol = ? ORDER BY id DESC",
+                    (broker, symbol),
+                ):
+                    if _canonical_interval(stored) == canon:
+                        row_id = rid
+                        break
+            if row_id is None:
+                if not insert_if_missing:
+                    return None
+                conn.execute(
+                    """INSERT INTO downloads_log
+                       (broker, symbol, instrument_key, interval, start_date, end_date, file_path,
+                        corp_actions, empty_days)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (broker, symbol, str(key), canon, str(start), str(end), str(path), corp_actions, empty_days),
+                )
+                return "inserted"
+            conn.execute(
+                """UPDATE downloads_log
+                   SET broker = ?, symbol = ?, instrument_key = ?, interval = ?,
+                       start_date = ?, end_date = ?, file_path = ?,
+                       corp_actions = ?, empty_days = ?,
+                       downloaded_at = CURRENT_TIMESTAMP
+                   WHERE id = ?""",
+                (
+                    broker, symbol, str(key), canon, str(start), str(end), str(path),
+                    corp_actions, empty_days, row_id,
+                ),
+            )
+            if paths:
+                marks = ",".join("?" for _ in paths)
+                conn.execute(
+                    f"DELETE FROM downloads_log WHERE file_path IN ({marks}) AND id != ?",
+                    (*paths, row_id),
+                )
+            return "updated"
+    except Exception as e:  # noqa: BLE001
+        print(f"DB Log Error: {e}")
+        return None
 
 
 def get_download_history() -> pd.DataFrame:

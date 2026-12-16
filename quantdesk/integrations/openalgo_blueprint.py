@@ -8,6 +8,9 @@ Strictly decoupled from Flask and OpenAlgo at import time:
 - ``create_openalgo_blueprint`` lazy-imports ``flask`` only when invoked (raising a clear
   ``ImportError`` if Flask is not installed) and exposes ``GET /health`` and
   ``POST /api/backtest``.
+- This blueprint does not call OpenAlgo. Paper and live orders go through
+  :func:`openalgo_execution_adapter`, which returns
+  :class:`quantdesk.execution.openalgo_adapter.OpenAlgoAdapter`.
 """
 from __future__ import annotations
 
@@ -20,6 +23,7 @@ import pandas as pd
 
 from quantdesk import __version__
 from quantdesk.backtest import engine, metrics
+from quantdesk.execution.openalgo_adapter import OPENALGO_API_VERSION, OpenAlgoAdapter
 from quantdesk.costs import india
 from quantdesk.data.loader import normalize_timestamps
 from quantdesk.strategy.codegen import build_strategy_code
@@ -242,6 +246,20 @@ def run_headless_backtest(
     }
 
 
+def openalgo_execution_adapter(
+    host_url: str,
+    api_key: str,
+    timeout: float = 10.0,
+    post_fn=None,
+) -> OpenAlgoAdapter:
+    """Return the only OpenAlgo client this process should use.
+
+    The blueprint itself does not place orders or call OpenAlgo. Callers that
+    need a token check, quotes, or paper/live orders use the returned adapter.
+    """
+    return OpenAlgoAdapter(host_url, api_key, timeout=timeout, post_fn=post_fn)
+
+
 def create_openalgo_blueprint(url_prefix: str = "/quantdesk"):
     """Create a Flask Blueprint exposing ``GET /health`` and ``POST /api/backtest``."""
     try:
@@ -256,7 +274,14 @@ def create_openalgo_blueprint(url_prefix: str = "/quantdesk"):
 
     @bp.route("/health", methods=["GET"])
     def health():
-        return jsonify({"status": "ok", "service": "quantdesk", "version": __version__}), 200
+        return jsonify(
+            {
+                "status": "ok",
+                "service": "quantdesk",
+                "version": __version__,
+                "openalgo_api_version": OPENALGO_API_VERSION,
+            }
+        ), 200
 
     @bp.route("/api/backtest", methods=["POST"])
     def api_backtest():

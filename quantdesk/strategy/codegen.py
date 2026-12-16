@@ -11,6 +11,15 @@ from __future__ import annotations
 from typing import Dict
 
 from quantdesk.config import KELLY_MIN_TRADES
+
+
+def _sizing_from_settings() -> tuple[int, float]:
+    """Kelly warmup and equity deploy fraction. Settings override the config constants."""
+    try:
+        from quantdesk.costs.trading_rules import equity_deploy_fraction, kelly_min_trades
+        return int(kelly_min_trades()), float(equity_deploy_fraction())
+    except Exception:  # noqa: BLE001
+        return int(KELLY_MIN_TRADES), 0.99
 from quantdesk.strategy.indicators import emit_indicator
 from quantdesk.strategy.models import StrategyConfig, safe_name
 
@@ -140,6 +149,7 @@ def build_strategy_code(cfg: StrategyConfig) -> str:
     htf_minutes = int(getattr(rm, "htf_minutes", 60) or 60)
     htf_ema_period = int(getattr(rm, "htf_ema_period", 50) or 50)
     intraday_square_off = bool(getattr(rm, "intraday_square_off", False))
+    kelly_floor, deploy_frac = _sizing_from_settings()
     # v8.2 — intraday entry time window filter
     entry_time_filter = bool(getattr(rm, "entry_time_filter", False))
     entry_start_time = str(getattr(rm, "entry_start_time", "09:30") or "09:30")
@@ -330,13 +340,13 @@ def build_strategy_code(cfg: StrategyConfig) -> str:
     if pos_size_type == "Risk % of Equity per Trade":
         if use_atr_stop:  # size from the ATR-derived stop distance (mult × ATR)
             code += f"        _rq = atr_risk_qty(self.equity, {risk_pct}, self._risk_atr[-1], {atr_stop_mult}, self.lot_size)\n"
-            code += "        _cap = max(self.lot_size, int((self.equity * 0.99) // self.data.Close[-1]))\n"
+            code += f"        _cap = max(self.lot_size, int((self.equity * {deploy_frac}) // self.data.Close[-1]))\n"
             code += "        _trade_size = max(self.lot_size, min(_rq, _cap))\n"
         elif sl_pct > 0:  # the static % stop gives the per-unit risk (stop distance)
             code += f"        _stop_dist = self.data.Close[-1] * {sl_pct / 100.0}\n"
             code += f"        _rq = risk_pct_qty(self.equity, {risk_pct}, _stop_dist, self.lot_size)\n"
             # cap to what equity can actually afford (tight stops otherwise size beyond capital)
-            code += "        _cap = max(self.lot_size, int((self.equity * 0.99) // self.data.Close[-1]))\n"
+            code += f"        _cap = max(self.lot_size, int((self.equity * {deploy_frac}) // self.data.Close[-1]))\n"
             code += "        _trade_size = max(self.lot_size, min(_rq, _cap))\n"
         else:  # no stop distance available -> fall back to a fixed notional
             code += f"        _trade_size = fixed_value_qty({fixed_pos_value or 50000.0}, self.data.Close[-1], self.lot_size)\n"
@@ -347,7 +357,7 @@ def build_strategy_code(cfg: StrategyConfig) -> str:
         # lot — Kelly only sizes UP once a real, positive edge has been observed.
         kelly_fn = "kelly_fraction" if pos_size_type == "Full Kelly (Adaptive)" else "half_kelly_fraction"
         code += "        _ct = self.closed_trades\n"
-        code += f"        if len(_ct) >= {int(KELLY_MIN_TRADES)}:\n"
+        code += f"        if len(_ct) >= {int(kelly_floor)}:\n"
         code += "            _wins = [t.pl for t in _ct if t.pl > 0]\n"
         code += "            _losses = [-t.pl for t in _ct if t.pl < 0]\n"
         code += "            if _wins and _losses:\n"
@@ -356,15 +366,14 @@ def build_strategy_code(cfg: StrategyConfig) -> str:
         code += f"                _f = {kelly_fn}(_wr, _payoff)\n"
         code += "            else:\n"
         code += "                _f = 0.0\n"
-        code += "            _raw_qty = int((self.equity * _f * 0.99) // self.data.Close[-1])\n"
-        code += "            _trade_size = max(self.lot_size, _raw_qty - (_raw_qty % self.lot_size))\n"
+        code += "            _trade_size = kelly_qty(self.equity, _f, self.data.Close[-1], self.lot_size)\n"
         code += "        else:\n"
         code += f"            _trade_size = fixed_value_qty({fixed_pos_value or 50000.0}, self.data.Close[-1], self.lot_size)\n"
     elif pos_size_type == "Fixed Value per Trade (₹) (Default)":
         code += f"        _raw_qty = int({fixed_pos_value} // self.data.Close[-1])\n"
         code += "        _trade_size = max(self.lot_size, _raw_qty - (_raw_qty % self.lot_size))\n"
     else:  # Compound 100% Equity / Percent of Equity
-        code += "        _raw_qty = int((self.equity * 0.99) // self.data.Close[-1])\n"
+        code += f"        _raw_qty = int((self.equity * {deploy_frac}) // self.data.Close[-1])\n"
         code += "        _trade_size = max(self.lot_size, _raw_qty - (_raw_qty % self.lot_size))\n"
     size_arg = "size=_trade_size"
 

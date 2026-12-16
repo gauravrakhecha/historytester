@@ -12,6 +12,7 @@ from quantdesk.risk.sizing import (
     fixed_value_qty,
     half_kelly_fraction,
     kelly_fraction,
+    kelly_qty,
     percent_equity_qty,
     risk_pct_qty,
     round_to_lot,
@@ -20,6 +21,6 @@ from quantdesk.risk.stops import atr_stop, breakeven_stop, static_sl_tp, trailin
 
 __all__ = [
     "round_to_lot", "fixed_value_qty", "percent_equity_qty", "risk_pct_qty", "atr_risk_qty",
-    "kelly_fraction", "half_kelly_fraction",
+    "kelly_fraction", "half_kelly_fraction", "kelly_qty",
     "static_sl_tp", "atr_stop", "breakeven_stop", "trailing_stop",
 ]

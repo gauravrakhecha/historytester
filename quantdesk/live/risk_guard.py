@@ -15,19 +15,65 @@ _IST = ZoneInfo("Asia/Kolkata")
 VALID_EXECUTION_MODES = frozenset({"alert_only", "sandbox", "live"})
 
 
-def _today_ist_str() -> str:
-    return datetime.now(_IST).strftime("%Y-%m-%d")
+def _today_ist_str(now: datetime | None = None) -> str:
+    moment = now.astimezone(_IST) if now is not None else datetime.now(_IST)
+    return moment.strftime("%Y-%m-%d")
+
+
+def roll_trading_day(state: LiveRiskState, now: datetime | None = None) -> bool:
+    """Reset per-day counters when the IST trading date changes.
+
+    ``trades_today`` and ``daily_pnl`` are session counters. Without this roll they
+    keep yesterday's loss and fill count and the circuit breaker never re-opens.
+    Returns True when a new day was started.
+    """
+    today = _today_ist_str(now)
+    if str(state.date_str or "") == today:
+        return False
+    state.date_str = today
+    state.trades_today = 0
+    state.daily_pnl = 0.0
+    state.last_signal_bar_ts = ""
+    state.last_order_monotonic = 0.0
+    return True
+
+
+def _risk_default(key: str, fallback):
+    try:
+        from quantdesk.costs.trading_rules import live_risk_defaults
+        return live_risk_defaults()[key]
+    except Exception:  # noqa: BLE001
+        return fallback
+
+
+def _default_daily_loss() -> float:
+    return float(_risk_default("daily_loss_limit", 5000.0))
+
+
+def _default_max_trades() -> int:
+    return int(_risk_default("max_trades_per_day", 10))
+
+
+def _default_max_positions() -> int:
+    return int(_risk_default("max_open_positions", 3))
+
+
+def _default_cooldown() -> int:
+    return int(_risk_default("cooldown_seconds", 60))
 
 
 @dataclass
 class LiveRiskConfig:
-    """Static pre-trade risk limits for a live deployment."""
+    """Static pre-trade risk limits for a live deployment.
+
+    Numeric defaults come from Settings (trading rules). Pass a value to override.
+    """
 
     execution_mode: str = "alert_only"
-    daily_loss_limit: float = 5000.0
-    max_trades_per_day: int = 10
-    max_open_positions: int = 3
-    cooldown_seconds: int = 60
+    daily_loss_limit: float = field(default_factory=_default_daily_loss)
+    max_trades_per_day: int = field(default_factory=_default_max_trades)
+    max_open_positions: int = field(default_factory=_default_max_positions)
+    cooldown_seconds: int = field(default_factory=_default_cooldown)
     live_confirmed: bool = False
 
 
@@ -58,6 +104,7 @@ def evaluate_pretrade_risk(
     state: LiveRiskState,
     now_mono: float | None = None,
     is_exit: bool = False,
+    now: datetime | None = None,
 ) -> RiskDecision:
     """Evaluate whether a strategy signal may proceed to alerting/order placement.
 
@@ -70,6 +117,8 @@ def evaluate_pretrade_risk(
        (bypassed when ``is_exit=True`` so open positions can still close).
     6. Inter-order ``cooldown_seconds``.
     """
+    roll_trading_day(state, now)
+
     act = str(action or "HOLD").strip().upper()
     if act == "HOLD":
         return RiskDecision(False, "No signal (HOLD)")

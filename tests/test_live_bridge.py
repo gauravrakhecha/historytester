@@ -106,6 +106,8 @@ class _FakeResponse:
 
 def test_zero_openalgo_and_top_level_flask_imports():
     targets = [
+        ROOT / "quantdesk" / "execution" / "__init__.py",
+        ROOT / "quantdesk" / "execution" / "openalgo_adapter.py",
         ROOT / "quantdesk" / "live" / "__init__.py",
         ROOT / "quantdesk" / "live" / "openalgo_client.py",
         ROOT / "quantdesk" / "live" / "risk_guard.py",
@@ -152,7 +154,7 @@ def test_pyproject_toml_valid():
 # ---------------------------------------------------------------------------
 
 def test_openalgo_client_strict_marshmallow_payloads():
-    from quantdesk.live.openalgo_client import OpenAlgoClient
+    from quantdesk.live.openalgo_client import OpenAlgoClient, OpenAlgoClientError
 
     calls: list[tuple[str, dict]] = []
 
@@ -196,7 +198,8 @@ def test_openalgo_client_strict_marshmallow_payloads():
         strategy="QD_Alpha",
     )
 
-    client.close_position("QD_Alpha")
+    with pytest.raises(OpenAlgoClientError, match="symbol"):
+        client.close_position("QD_Alpha")  # must not flatten the whole account
     client.cancel_all_orders("QD_Alpha")
     client.fetch_recent_bars("RELIANCE", "NSE_EQ", interval="15m", lookback_days=5)
 
@@ -258,15 +261,11 @@ def test_openalgo_client_strict_marshmallow_payloads():
     }
 
     assert calls[8] == (
-        "http://127.0.0.1:5000/api/v1/closeposition",
-        {"apikey": "oa-key-123", "strategy": "QD_Alpha"},
-    )
-    assert calls[9] == (
         "http://127.0.0.1:5000/api/v1/cancelallorder",
         {"apikey": "oa-key-123", "strategy": "QD_Alpha"},
     )
 
-    hist_url, hist_body = calls[10]
+    hist_url, hist_body = calls[9]
     assert hist_url == "http://127.0.0.1:5000/api/v1/history"
     assert set(hist_body.keys()) == {"apikey", "symbol", "exchange", "interval", "start_date", "end_date"}
     assert hist_body["exchange"] == "NSE"
@@ -524,7 +523,7 @@ def test_signal_runner_golden_cross_parity_step_modes_and_jsonl(tmp_path, monkey
     assert ev_alert["risk_allowed"] is True
     assert ev_alert["order_placed"] is False
     assert ev_alert["order_result"]["status"] == "skipped"
-    assert posted_urls == []
+    assert not any(u.endswith("/placeorder") for u in posted_urls)
 
     # Verify default WORKFLOW_DIR JSONL log created & readable
     default_log = qconfig.WORKFLOW_DIR / "live_events.jsonl"
@@ -564,7 +563,7 @@ def test_signal_runner_golden_cross_parity_step_modes_and_jsonl(tmp_path, monkey
     ev_halt = step_once(sb_spec, sb_client, halted_state, bars_df=buy_df)
     assert ev_halt["risk_allowed"] is False
     assert ev_halt["order_placed"] is False
-    assert sb_calls == []
+    assert not any(u.endswith("/placeorder") for u, _ in sb_calls)
 
     # Sandbox mode with INACTIVE analyzer blocks place_order
     inactive_client = OpenAlgoClient(
@@ -600,12 +599,12 @@ def test_signal_runner_golden_cross_parity_step_modes_and_jsonl(tmp_path, monkey
     assert ev_sb["webhook_status"] == "http_200"
     assert sb_state.trades_today == 1
     assert sb_state.open_positions == 1
-    assert [u for u, _ in sb_calls] == [
-        "http://127.0.0.1:5000/api/v1/analyzer",
-        "http://127.0.0.1:5000/api/v1/placeorder",
-    ]
-    assert sb_calls[1][1]["action"] == "BUY"
-    assert str(sb_calls[1][1]["quantity"]) == "3"
+    sb_urls = [u for u, _ in sb_calls]
+    assert sb_urls[-2].endswith("/analyzer")
+    assert sb_urls[-1].endswith("/placeorder")
+    placed = sb_calls[-1][1]
+    assert placed["action"] == "BUY"
+    assert str(placed["quantity"]) == "3"
     assert len(webhook_hits) == 1
 
     # Newest-first ordering from read_live_events
@@ -811,9 +810,16 @@ def test_live_deploy_nav_and_apptest_dry_run_and_export(tmp_path, monkeypatch):
     at.button(key="ld_refresh_btn").click().run()
     assert not at.exception
 
-    # Choose Starter Template -> Golden Cross, alert_only mode, run 1-cycle dry-run
+    # Paper (Analyzer) is the default. Live confirmation is hidden until Live is selected.
     at.radio(key="ld_strategy_source").set_value("Starter Template").run()
     at.selectbox(key="ld_starter_template").set_value("Golden Cross").run()
+    assert at.selectbox(key="ld_exec_mode").value == "sandbox"
+    assert any("PAPER" in (item.value or "") for item in at.success)
+    assert not any(getattr(box, "key", None) == "ld_live_confirmed" for box in at.checkbox)
+    assert any("missed" in (cap.value or "").lower() for cap in at.caption)
+
+    # Alert-only dry-run still places no order. Paper vs backtest waits for a paper cycle.
+    at.selectbox(key="ld_exec_mode").set_value("alert_only").run()
     assert at.selectbox(key="ld_exec_mode").value == "alert_only"
 
     # Script export button is enabled and code preview parses cleanly via ast.parse with no hardcoded secrets
@@ -846,7 +852,14 @@ def test_live_deploy_nav_and_apptest_dry_run_and_export(tmp_path, monkeypatch):
     assert logged[0]["symbol"] == "RELIANCE"
     assert len(at.dataframe) >= 1
 
-    # Selecting live mode reveals live_confirmed safety checkbox
+    at.button(key="ld_compare_btn").click().run()
+    assert not at.exception
+    assert any("Paper (Analyzer) cycle" in (item.value or "") for item in at.info)
+
+    # Selecting live mode reveals live_confirmed safety checkbox and keeps orders blocked.
     at.selectbox(key="ld_exec_mode").set_value("live").run()
     assert not at.exception
+    assert any("LIVE" in (item.value or "") for item in at.error)
     assert at.checkbox(key="ld_live_confirmed").value is False
+    start_buttons = [btn for btn in at.button if btn.key == "ld_start_runner_btn"]
+    assert start_buttons and start_buttons[0].disabled

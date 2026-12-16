@@ -81,7 +81,7 @@ Local research, backtesting, charting, optimization, results, and dry-run featur
 | | `📁 Local Data Converter` | Import/normalize local CSV & Parquet OHLCV files (`+05:30` / naive IST) |
 | | `🗄️ Download Logs` | Inspect downloaded files recorded in `downloads_log` |
 | | `🛠️ Data Management` | Rebuild DB catalog from disk (`recovery.py`) & backup management |
-| | `⚙️ Settings` | Default brokerage, slippage, margin, capital, Parquet/CSV folders |
+| | `⚙️ Settings` | Brokerage, slippage, paths, India charges, instrument rules, trading rules |
 | **Research & Backtest** | `🛠️ Strategy Builder` | **Builder v2:** Simple/Pro modes, 31 indicators + Custom Formula, grouped rules, lookbacks, templates & plain-English summary |
 | | `📈 Strategy & Indicator Plotter` | Signal inspection sheet & interactive multi-panel OpenAlgo / Plotly chart |
 | | `🚀 Backtester` | Single run, WFO, Optuna/Grid OOS optimizer, Folder Batch Mode, Monte Carlo, QuantStats & India tax export |
@@ -254,3 +254,26 @@ python tests/verify_features.py
 
 - **Secrets:** Never commit `.env`, SQLite `.db` files, or API keys. `.gitignore` excludes `.env`, `*.db`, `data/`, `plots/`, `.venv/`, and local caches.
 - **No Financial Advice / Live Trading Risk:** QuantDesk is provided for educational, backtesting, and algorithmic workflow research. Always test strategies thoroughly in **`alert_only`** and **OpenAlgo `sandbox` (Analyzer)** modes before enabling **`live`** execution, and configure conservative daily max-loss kill switches.
+
+## Optimiser robustness panel
+
+- Every grid and Optuna run reports CSCV probability of backtest overfitting, deflated Sharpe (grid trial count = configurations evaluated), net profit and profit factor without the top 1, 3 and 5 trades, slippage stress at 0, 1 and 2 points per side, in-sample versus out-of-sample for every grid point on the existing split, and a parameter-plateau score.
+- Pass and fail on that panel use Settings → trading rules → robustness thresholds (`min_oos_retention`, `max_drawdown_pct`, `min_trades`, `min_sharpe`, `plateau_score`).
+
+## OpenAlgo execution adapter
+
+- Every in-process OpenAlgo call goes through `OpenAlgoAdapter` in `quantdesk/execution/openalgo_adapter.py`, written against OpenAlgo **2.0.4.2** (REST `/api/v1`). Symbol exits never call account-wide `/api/v1/closeposition`.
+
+## Shared strategy paper report
+
+- One `build_strategy_code` strategy drives backtest, analyzer paper, and live. Paper orders stay in OpenAlgo analyzer mode through `OpenAlgoAdapter` (no account toggle, no `/api/v1/closeposition`). The paper-vs-backtest report compares fills on slippage, latency, and missed signals. Live Monitor defaults to paper; live orders need an explicit confirmation.
+
+## BSE charges and index reference tables
+
+- SENSEX and BANKEX futures and options use BSE rows in the India charge schedules (NSE Futures and Options are unchanged). Pre-1 Oct 2024 BSE option exchange slabs are an editable overlay that does not move the NSE totals. `quantdesk.costs.reference` gives dated lot size, expiry weekday and strike step for NIFTY, BANKNIFTY, FINNIFTY, SENSEX and BANKEX (`docs/bse-charges-and-reference.md`).
+- Lot size, expiry, strike step, tick, freeze, session and square-off are editable in Settings, including new underlyings, without a code change (`docs/trading-rules-settings.md`).
+
+## Options premium backtests
+
+- Signals on the index or futures fill on expired option premiums (nearest weekly, ATM/ITM/OTM, intraday exits, dated lots, India charges including BSE). See `docs/options-premium-backtests.md`.
+- Walk-forward on those premiums uses the Backtester's anchored and rolling windows when Execute on options is on. The purge gap is the longer of the exit time stop and the session flat at 15:15, so no trade spans an in-sample/out-of-sample split.

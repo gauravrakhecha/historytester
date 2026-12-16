@@ -95,7 +95,11 @@ def render(ctx):
                     filename = f"{safe_sym}_{tf}Min_{actual_from}_to_{actual_to}.parquet"
                     save_path = os.path.join(symbol_dir, filename)
                     written = save_frame(df_resampled, save_path, local_path, csv_dir)
-                    log_download(ctx.broker, selected_row["tradingsymbol"], selected_row["instrument_key"], f"{tf} Minute", actual_from, actual_to, primary_path(written, save_path))
+                    log_download(
+                        ctx.broker, selected_row["tradingsymbol"], selected_row["instrument_key"],
+                        f"{tf}Minute", actual_from, actual_to, primary_path(written, save_path),
+                        corp_actions=1 if apply_ca else 0,
+                    )
 
                 status.success(f"🎉 Fully Complete! Generated {len(tfs)} timeframe files for each enabled format.")
                 st.caption(format_summary(csv_dir) + f"  Parquet symbol folder: `{symbol_dir}`")

@@ -18,7 +18,7 @@ import streamlit as st
 import streamlit.components.v1 as components
 
 from quantdesk.backtest import engine, metrics
-from quantdesk.config import QUALITY_BLOCK_THRESHOLD, QUALITY_WARN_THRESHOLD
+from quantdesk.costs.trading_rules import quality_block_threshold, quality_warn_threshold
 from quantdesk.core import settings_repo
 from quantdesk.core.db import get_download_history
 from quantdesk.costs import india
@@ -242,6 +242,13 @@ def _render_quick_tweaks(
             index=0,
             key="ct_segment",
             help="Real India statutory charges applied inside the backtest simulation.",
+        )
+        preset = st.selectbox(
+            "Brokerage preset",
+            india.preset_labels(),
+            index=0,
+            key="ct_broker_preset",
+            help="Zerodha or Upstox brokerage, including Upstox delivery DP.",
         )
 
         rp1, rp2, rp3 = st.columns(3)
@@ -494,12 +501,13 @@ def render(ctx) -> None:
                     df.reset_index() if df.index.name == "Timestamp" else df
                 )
                 qscore = qreport.get("quality_score", 100)
-                if qscore < QUALITY_BLOCK_THRESHOLD:
+                if qscore < quality_block_threshold():
                     engine._enforce_quality(df)  # raises ValueError with clear reason
 
                 params = settings_repo.backtest_params()
                 init_cash = float(params["initial_capital"])
 
+                preset = st.session_state.get("ct_broker_preset", "Zerodha")
                 stats, _ = engine.run_single(
                     df,
                     compiled_code,
@@ -508,6 +516,7 @@ def render(ctx) -> None:
                     params["margin"],
                     segment=segment,
                     slippage=params["slippage"],
+                    preset=preset,
                 )
 
                 strat_instance = stats["_strategy"]
@@ -520,7 +529,7 @@ def render(ctx) -> None:
 
                 out_df = _extract_out_df(df, trades, strat_instance, indicators)
                 sm = metrics.extract_scalar_metrics(stats)
-                ch = india.charges_for_trades(trades, segment)
+                ch = india.charges_for_trades(trades, segment, preset=preset)
                 net_pnl = float(trades["PnL"].sum()) if (not trades.empty and "PnL" in trades.columns) else 0.0
                 net_return_pct = (net_pnl / init_cash * 100.0) if init_cash > 0 else 0.0
 
@@ -560,9 +569,10 @@ def render(ctx) -> None:
         return
 
     qscore = res.get("quality_score", 100)
-    if qscore < QUALITY_WARN_THRESHOLD:
+    warn_at = quality_warn_threshold()
+    if qscore < warn_at:
         issues = ", ".join(res.get("quality_issues") or []) or "n/a"
-        st.warning(f"⚠️ Data quality {qscore}/100 (below {QUALITY_WARN_THRESHOLD}). Issues: {issues}.")
+        st.warning(f"⚠️ Data quality {qscore}/100 (below {warn_at}). Issues: {issues}.")
 
     st.caption(
         f"**Active Run:** {res['symbol']} ({res['interval']}) · "

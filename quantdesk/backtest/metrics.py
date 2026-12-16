@@ -136,6 +136,22 @@ def enrich_trade_analytics(trades: pd.DataFrame, strat_instance) -> pd.DataFrame
     return out
 
 
+def _round_kelly(value: float, places: int = 8) -> float:
+    """Round a Kelly fraction without turning a positive edge into 0.
+
+    Four-decimal rounding does that: ``round(5e-5, 4) == 0``. Eight places keeps
+    a 0.5 bp half-Kelly, and a remainder that still underflows is returned intact.
+    """
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        return 0.0
+    if not math.isfinite(v) or v <= 0:
+        return 0.0
+    rounded = round(v, places)
+    return rounded if rounded > 0 else v
+
+
 def trade_kelly(trades: pd.DataFrame) -> dict:
     """Kelly fraction, payoff ratio and expectancy from a trades frame.
 
@@ -160,7 +176,7 @@ def trade_kelly(trades: pd.DataFrame) -> dict:
     return {
         "win_rate": round(p * 100.0, 2), "avg_win_pct": round(avg_win, 3),
         "avg_loss_pct": round(avg_loss, 3), "payoff_ratio": round(b, 3),
-        "full_kelly": round(full, 4), "half_kelly": round(full / 2.0, 4),
+        "full_kelly": _round_kelly(full), "half_kelly": _round_kelly(full / 2.0),
         "expectancy_pct": round(float(r.mean()), 4), "num_trades": int(len(r)),
     }
 

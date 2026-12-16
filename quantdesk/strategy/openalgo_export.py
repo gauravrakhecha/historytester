@@ -224,8 +224,11 @@ def within_time_window(
         end_hm = str(rm.get("entry_end_time") or "14:45")
         if not (start_hm <= hm <= end_hm):
             return False, f"outside configured entry window {{start_hm}}-{{end_hm}} (now={{hm}})"
-    if not ("09:15" <= hm <= "15:29"):
-        return False, f"outside IST market session 09:15-15:29 (now={{hm}})"
+    # Session open and the closing-auction end come from QuantDesk Settings when the
+    # script is generated (defaults 09:15 and 15:40). The cash session is 09:15–15:30,
+    # plus the closing auction through the auction end from 2026-12-07.
+    if not ("{session_open}" <= hm <= "{auction_end}"):
+        return False, f"outside IST market session {session_open}-{auction_end} (now={{hm}})"
     return True, f"within window ({{hm}})"
 
 
@@ -602,6 +605,12 @@ def generate_openalgo_script(
     clean_loss = _require_nonneg_float(max_daily_loss, "max_daily_loss")
 
     cfg_json = json.dumps(validated_cfg, indent=2, ensure_ascii=True)
+    try:
+        from quantdesk.costs.trading_rules import clock_hhmm, closing_auction_end
+        session_open = clock_hhmm("session_open", "09:15")
+        auction_end = closing_auction_end()
+    except Exception:  # noqa: BLE001
+        session_open, auction_end = "09:15", "15:40"
     script = _SCRIPT_TEMPLATE.format(
         strategy_name=clean_name,
         symbol=clean_symbol,
@@ -619,6 +628,8 @@ def generate_openalgo_script(
         host_url_repr=repr(clean_host),
         max_daily_loss_val=repr(clean_loss),
         strategy_json_repr=repr(cfg_json),
+        session_open=session_open,
+        auction_end=auction_end,
     )
 
     ast.parse(script)

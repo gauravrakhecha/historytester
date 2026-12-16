@@ -41,6 +41,7 @@ def run_batch(
     progress_cb: Optional[Callable[[float, str], None]] = None,
     segment: Optional[str] = None,
     slippage: float = 0.0,
+    preset: Optional[str] = None,
 ) -> dict:
     """Run the strategy across all files concurrently.
 
@@ -48,7 +49,7 @@ def run_batch(
     the trailing AVERAGE row (mirrors the original display).
     """
     if segment:
-        args_list = [(f, code, init_cash, total_commission, margin, [], segment, slippage) for f in files]
+        args_list = [(f, code, init_cash, total_commission, margin, [], segment, slippage, preset) for f in files]
     else:
         args_list = [(f, code, init_cash, total_commission, margin, []) for f in files]
     results, failed = [], []

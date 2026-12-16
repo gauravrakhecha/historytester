@@ -148,4 +148,4 @@ def test_india_charges_worked_example():
     c = compute_trade_charges("Equity Intraday", 100000, 101000)
     assert c["stt"] == pytest.approx(25.25, abs=0.01)
     assert c["brokerage"] == pytest.approx(40.0, abs=0.01)
-    assert c["total"] == pytest.approx(82.73, abs=0.1)
+    assert c["total"] == pytest.approx(82.968606, abs=0.01)

@@ -16,8 +16,24 @@ import requests
 
 from quantdesk.brokers.base import CANDLE_COLUMNS, raise_for_broker_status
 from quantdesk.core.logging import get_logger
+from quantdesk.data.loader import normalize_timestamps
 
 log = get_logger("brokers.upstox")
+
+
+def candles_to_frame(candles) -> pd.DataFrame:
+    """Build an OHLCV frame from Upstox candle rows, as tz-naive IST wall-clock.
+
+    Upstox stamps candles with an offset (``+05:30``, sometimes ``+00:00``).
+    Dropping the offset with ``tz_localize(None)`` keeps the UTC wall-clock and
+    shifts a midnight IST daily bar onto the previous evening. Convert to
+    Asia/Kolkata first, then drop the timezone.
+    """
+    if not candles:
+        return pd.DataFrame()
+    df = pd.DataFrame(candles, columns=CANDLE_COLUMNS[: len(candles[0])])
+    df["Timestamp"] = normalize_timestamps(df["Timestamp"])
+    return df
 
 
 async def fetch_single(session, row, interval, start_dt, end_dt, auth_dict) -> pd.DataFrame:
@@ -34,9 +50,7 @@ async def fetch_single(session, row, interval, start_dt, end_dt, auth_dict) -> p
             data = await resp.json()
             candles = data.get("data", {}).get("candles", [])
             if candles:
-                df = pd.DataFrame(candles, columns=CANDLE_COLUMNS[: len(candles[0])])
-                df["Timestamp"] = pd.to_datetime(df["Timestamp"]).dt.tz_localize(None)
-                return df
+                return candles_to_frame(candles)
             return pd.DataFrame()
         raise_for_broker_status("Upstox", resp.status, resp.headers)
 
