@@ -255,6 +255,10 @@ python tests/verify_features.py
 - **Secrets:** Never commit `.env`, SQLite `.db` files, or API keys. `.gitignore` excludes `.env`, `*.db`, `data/`, `plots/`, `.venv/`, and local caches.
 - **No Financial Advice / Live Trading Risk:** QuantDesk is provided for educational, backtesting, and algorithmic workflow research. Always test strategies thoroughly in **`alert_only`** and **OpenAlgo `sandbox` (Analyzer)** modes before enabling **`live`** execution, and configure conservative daily max-loss kill switches.
 
+## OpenAlgo execution adapter
+
+- Every in-process OpenAlgo call goes through `OpenAlgoAdapter` in `quantdesk/execution/openalgo_adapter.py`, written against OpenAlgo **2.0.4.2** (REST `/api/v1`). Symbol exits never call account-wide `/api/v1/closeposition`.
+
 ## BSE charges and index reference tables
 
 - SENSEX and BANKEX futures and options use BSE rows in the India charge schedules (NSE Futures and Options are unchanged). Pre-1 Oct 2024 BSE option exchange slabs are an editable overlay that does not move the NSE totals. `quantdesk.costs.reference` gives dated lot size, expiry weekday and strike step for NIFTY, BANKNIFTY, FINNIFTY, SENSEX and BANKEX (`docs/bse-charges-and-reference.md`).
