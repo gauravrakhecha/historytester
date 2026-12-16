@@ -256,7 +256,7 @@ def render_auth_sidebar() -> tuple[str, dict, bool]:
             oa_info = st.session_state.get("openalgo_ping_info") or {}
             if oa_info:
                 oa_broker = oa_info.get("broker") or "Unknown"
-                oa_mode = "Sandbox" if oa_info.get("analyzer_active") else "Live"
+                oa_mode = "Paper" if oa_info.get("analyzer_active") else "Live"
                 lat = oa_info.get("latency_ms")
                 lat_txt = f" • {lat:.0f} ms" if isinstance(lat, (int, float)) else ""
                 st.sidebar.caption(f"Connected Broker: **{oa_broker}** | Mode: **{oa_mode}**{lat_txt}")
@@ -368,7 +368,7 @@ def render_auth_sidebar() -> tuple[str, dict, bool]:
                     except Exception:
                         pass
                 oa_broker = info.get("broker") or "Unknown"
-                oa_mode = "Sandbox" if info.get("analyzer_active") else "Live"
+                oa_mode = "Paper" if info.get("analyzer_active") else "Live"
                 st.sidebar.success(f"OpenAlgo Connected ({oa_broker} • {oa_mode})")
                 st.rerun()
             else:

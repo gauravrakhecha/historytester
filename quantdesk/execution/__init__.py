@@ -11,10 +11,13 @@ from quantdesk.execution.openalgo_adapter import (
     OpenAlgoAdapter,
     OpenAlgoAdapterError,
 )
+from quantdesk.execution.paper import compare_paper_and_backtest, run_analyzer_paper
 
 __all__ = [
     "OPENALGO_API_VERSION",
     "OPENALGO_REST_PREFIX",
     "OpenAlgoAdapter",
     "OpenAlgoAdapterError",
+    "compare_paper_and_backtest",
+    "run_analyzer_paper",
 ]

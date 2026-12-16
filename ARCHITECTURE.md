@@ -57,6 +57,7 @@ quantdesk/
     validation.py                    Preset validator + AST sandbox + formula safety checks
     presets.py                       Safe JSON save/load/delete under strategies/ & indicator_presets/
     openalgo_export.py               Standalone secret-free OpenAlgo Python bot exporter
+    shared.py                        One strategy definition for backtest, analyzer paper, and live
   backtest/
     engine.py                        Single backtest & OOS optimization orchestration + quality gate
     optimizer.py                     Optuna Bayesian & Grid Search parameter optimizer
@@ -73,6 +74,7 @@ quantdesk/
     charts.py                        Plotly multi-panel charts & re-exports
   execution/
     openalgo_adapter.py              Sole OpenAlgo REST client (API 2.0.4.2, /api/v1). Symbol-scoped exits only.
+    paper.py                         Analyzer paper cycle and paper-vs-backtest fill report
   live/
     openalgo_client.py               Compatibility facade over execution/openalgo_adapter. Strict Marshmallow REST client (/funds, /orderbook, /positionbook, /tradebook, /placeorder)
     risk_guard.py                    Pre-trade kill switches (daily max loss, max trades, max open positions, cooldown, live confirm)

@@ -79,9 +79,13 @@ def test_in_process_callers_do_not_post_openalgo_themselves():
         return lines
 
     assert post_calls(ROOT / "quantdesk" / "execution" / "openalgo_adapter.py")
+    assert post_calls(ROOT / "quantdesk" / "execution" / "paper.py") == []
+    assert post_calls(ROOT / "quantdesk" / "strategy" / "shared.py") == []
     assert post_calls(ROOT / "quantdesk" / "live" / "openalgo_client.py") == []
     assert post_calls(ROOT / "quantdesk" / "brokers" / "openalgo.py") == []
     assert post_calls(ROOT / "quantdesk" / "integrations" / "openalgo_blueprint.py") == []
+    paper_src = (ROOT / "quantdesk" / "execution" / "paper.py").read_text(encoding="utf-8")
+    assert "/api/v1/" not in paper_src
     runner_src = (ROOT / "quantdesk" / "live" / "signal_runner.py").read_text(encoding="utf-8")
     assert "/api/v1/" not in runner_src
     assert signal_runner.OpenAlgoClient is OpenAlgoAdapter
@@ -282,6 +286,29 @@ def test_place_modify_and_cancel_order_bodies():
     cancel_url, cancel_body = calls[2]
     assert cancel_url.endswith("/api/v1/cancelorder")
     assert cancel_body == {"apikey": "test-key", "orderid": "P1", "strategy": "QuantDesk"}
+
+
+def test_confirm_analyzer_mode_reads_status_and_does_not_toggle():
+    post, calls = _record({
+        "/api/v1/analyzer": {"status": "success", "data": {"analyze_mode": True, "mode": "analyze"}},
+    })
+    confirmed = _adapter(post).confirm_analyzer_mode()
+    assert confirmed["confirmed"] is True
+    assert confirmed["paper_allowed"] is True
+    assert confirmed["analyzer_active"] is True
+    assert calls[0][0].endswith("/api/v1/analyzer")
+    assert set(calls[0][1]) == {"apikey"}
+    assert not any("toggle" in url for url, _ in calls)
+
+    post_live, live_calls = _record({
+        "/api/v1/analyzer": {"status": "success", "data": {"analyze_mode": False, "mode": "live"}},
+    })
+    live = _adapter(post_live).confirm_analyzer_mode()
+    assert live["confirmed"] is False
+    assert live["paper_allowed"] is False
+    assert live["mode"] == "live"
+    assert not any("toggle" in url for url, _ in live_calls)
+    assert "mode" not in live_calls[0][1]
 
 
 def test_analyzer_status_reads_sandbox_mode_and_does_not_toggle():

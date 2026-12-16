@@ -259,6 +259,10 @@ python tests/verify_features.py
 
 - Every in-process OpenAlgo call goes through `OpenAlgoAdapter` in `quantdesk/execution/openalgo_adapter.py`, written against OpenAlgo **2.0.4.2** (REST `/api/v1`). Symbol exits never call account-wide `/api/v1/closeposition`.
 
+## Shared strategy paper report
+
+- One `build_strategy_code` strategy drives backtest, analyzer paper, and live. Paper orders stay in OpenAlgo analyzer mode through `OpenAlgoAdapter` (no account toggle, no `/api/v1/closeposition`). The paper-vs-backtest report compares fills on slippage, latency, and missed signals. Live Monitor defaults to paper; live orders need an explicit confirmation.
+
 ## BSE charges and index reference tables
 
 - SENSEX and BANKEX futures and options use BSE rows in the India charge schedules (NSE Futures and Options are unchanged). Pre-1 Oct 2024 BSE option exchange slabs are an editable overlay that does not move the NSE totals. `quantdesk.costs.reference` gives dated lot size, expiry weekday and strike step for NIFTY, BANKNIFTY, FINNIFTY, SENSEX and BANKEX (`docs/bse-charges-and-reference.md`).

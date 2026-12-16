@@ -810,9 +810,16 @@ def test_live_deploy_nav_and_apptest_dry_run_and_export(tmp_path, monkeypatch):
     at.button(key="ld_refresh_btn").click().run()
     assert not at.exception
 
-    # Choose Starter Template -> Golden Cross, alert_only mode, run 1-cycle dry-run
+    # Paper (Analyzer) is the default. Live confirmation is hidden until Live is selected.
     at.radio(key="ld_strategy_source").set_value("Starter Template").run()
     at.selectbox(key="ld_starter_template").set_value("Golden Cross").run()
+    assert at.selectbox(key="ld_exec_mode").value == "sandbox"
+    assert any("PAPER" in (item.value or "") for item in at.success)
+    assert not any(getattr(box, "key", None) == "ld_live_confirmed" for box in at.checkbox)
+    assert any("missed" in (cap.value or "").lower() for cap in at.caption)
+
+    # Alert-only dry-run still places no order. Paper vs backtest waits for a paper cycle.
+    at.selectbox(key="ld_exec_mode").set_value("alert_only").run()
     assert at.selectbox(key="ld_exec_mode").value == "alert_only"
 
     # Script export button is enabled and code preview parses cleanly via ast.parse with no hardcoded secrets
@@ -845,7 +852,14 @@ def test_live_deploy_nav_and_apptest_dry_run_and_export(tmp_path, monkeypatch):
     assert logged[0]["symbol"] == "RELIANCE"
     assert len(at.dataframe) >= 1
 
-    # Selecting live mode reveals live_confirmed safety checkbox
+    at.button(key="ld_compare_btn").click().run()
+    assert not at.exception
+    assert any("Paper (Analyzer) cycle" in (item.value or "") for item in at.info)
+
+    # Selecting live mode reveals live_confirmed safety checkbox and keeps orders blocked.
     at.selectbox(key="ld_exec_mode").set_value("live").run()
     assert not at.exception
+    assert any("LIVE" in (item.value or "") for item in at.error)
     assert at.checkbox(key="ld_live_confirmed").value is False
+    start_buttons = [btn for btn in at.button if btn.key == "ld_start_runner_btn"]
+    assert start_buttons and start_buttons[0].disabled

@@ -2,8 +2,9 @@
 quantdesk.live.signal_runner — Research-parity signal evaluation, step runner, and CLI.
 
 Evaluates a validated :class:`~quantdesk.strategy.models.StrategyConfig` on OHLCV bars
-using the exact same ``build_strategy_code`` + ``Backtest`` execution engine used in
-research, then routes signals through :mod:`quantdesk.live.risk_guard` and
+using :func:`quantdesk.strategy.shared.shared_strategy_code` (the same
+``build_strategy_code`` source research compiles) and the ``Backtest`` engine,
+then routes signals through :mod:`quantdesk.live.risk_guard` and
 :class:`quantdesk.execution.openalgo_adapter.OpenAlgoAdapter`.
 
 The optional webhook POST is a caller-supplied alert URL, not an OpenAlgo call.
@@ -43,10 +44,10 @@ from quantdesk.live.risk_guard import (
     evaluate_pretrade_risk,
     roll_trading_day,
 )
-from quantdesk.strategy.codegen import build_strategy_code
 from quantdesk.strategy.compiler import compile_strategy
 from quantdesk.strategy.models import StrategyConfig, output_columns_for, safe_name
 from quantdesk.strategy.presets import load_strategy_raw
+from quantdesk.strategy.shared import load_shared_strategy, shared_strategy_code
 from quantdesk.strategy.templates import STARTER_TEMPLATES, get_template
 from quantdesk.strategy.validation import validate_preset
 
@@ -69,12 +70,6 @@ class LiveDeploymentSpec:
     lookback_days: int = 10
     initial_capital: float = 100000.0
     risk_config: LiveRiskConfig = field(default_factory=LiveRiskConfig)
-
-
-def _coerce_strategy_config(cfg: StrategyConfig | dict[str, Any]) -> StrategyConfig:
-    raw = cfg.to_dict() if isinstance(cfg, StrategyConfig) else cfg
-    validated = validate_preset(raw)
-    return StrategyConfig.from_dict(validated)
 
 
 def _normalize_bars_df(df: pd.DataFrame) -> pd.DataFrame:
@@ -304,7 +299,7 @@ def evaluate_strategy_on_bars(
     bar_interval: str | None = None,
     now: datetime | None = None,
 ) -> dict[str, Any]:
-    """Run ``cfg`` via ``build_strategy_code`` + ``Backtest`` and inspect the latest bar's signal.
+    """Run ``cfg`` via the shared strategy source and ``Backtest`` on the latest bar.
 
     Uses ``finalize_trades=False`` so orders emitted on the final completed bar ``len(df) - 1``
     remain visible in ``strategy.orders`` while active open positions stay in ``strategy.position``.
@@ -345,8 +340,8 @@ def evaluate_strategy_on_bars(
     try:
         from backtesting import Backtest
 
-        cfg_obj = _coerce_strategy_config(cfg)
-        code = build_strategy_code(cfg_obj)
+        cfg_obj = load_shared_strategy(cfg)
+        code = shared_strategy_code(cfg_obj)
         strat_cls = compile_strategy(code)
 
         bt = Backtest(
