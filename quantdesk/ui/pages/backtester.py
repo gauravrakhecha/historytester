@@ -33,7 +33,13 @@ from quantdesk.backtest.options_premium import (
 )
 from quantdesk.data.option_premiums import PremiumStore, UpstoxExpiredSource, sync_premiums
 from quantdesk.backtest.optimizer import PSR_OBJECTIVE
-from quantdesk.costs.trading_rules import quality_block_threshold, quality_warn_threshold, optimizer_trials, wfo_windows
+from quantdesk.costs.trading_rules import (
+    optimizer_trials,
+    quality_block_threshold,
+    quality_warn_threshold,
+    wfo_oos_fraction,
+    wfo_windows,
+)
 from quantdesk.core import db, settings_repo
 from quantdesk.core import reproducibility as repro
 from quantdesk.core.db import get_download_history
@@ -199,8 +205,34 @@ def _render_robustness(info) -> None:
     st.caption(
         "Measured on the sample the optimiser searched (the in-sample window when a split is used). "
         "The per-point table also scores every grid point on the existing out-of-sample tail. "
-        "A metric that cannot be computed states why, instead of a stand-in number."
+        "A metric that cannot be computed states why, instead of a stand-in number. "
+        "Pass and fail use the robustness thresholds saved in Settings."
     )
+    gates = rob.get("gates") if isinstance(rob.get("gates"), dict) else None
+    if not gates or not gates.get("checks"):
+        try:
+            from quantdesk.backtest.robustness import judge
+            gates = judge(rob)
+        except Exception:  # noqa: BLE001 — the metric tables still render
+            gates = None
+    if gates and gates.get("checks"):
+        st.markdown("**Settings thresholds**")
+        gate_rows = []
+        for check in gates["checks"]:
+            actual = check.get("actual")
+            if check.get("passed") is True:
+                result = "pass"
+            elif check.get("passed") is False:
+                result = "fail"
+            else:
+                result = check.get("reason") or "unavailable"
+            gate_rows.append({
+                "Check": check.get("name"),
+                "Threshold": check.get("threshold"),
+                "Actual": "—" if actual is None else actual,
+                "Result": result,
+            })
+        st.dataframe(pd.DataFrame(gate_rows).set_index("Check"), width="stretch")
     pbo = rob.get("pbo") or {}
     dsr = rob.get("deflated_sharpe") or {}
     plateau = rob.get("plateau") or {}
@@ -396,7 +428,8 @@ def _render_walk_forward(selected_file, code, opt_kwargs, maximize_key, opt_mode
         return
     w1, w2, w3 = st.columns(3)
     n_windows = w1.number_input("Windows", 2, 12, int(wfo_windows()), key="wf_windows")
-    oos_frac = w2.slider("OOS fraction (total)", 0.2, 0.6, 0.4, step=0.05, key="wf_oos")
+    oos_default = min(0.6, max(0.2, round(float(wfo_oos_fraction()) / 0.05) * 0.05))
+    oos_frac = w2.slider("OOS fraction (total)", 0.2, 0.6, oos_default, step=0.05, key="wf_oos")
     anchored = w3.selectbox("Window type", ["Anchored", "Rolling"], key="wf_anchor") == "Anchored"
     if options_mode:
         st.caption(

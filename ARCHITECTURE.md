@@ -65,6 +65,7 @@ quantdesk/
     batch.py                         Parallel folder batch backtester + feature extraction + DB logging
     worker.py                        Spawn-safe ProcessPoolExecutor worker
     metrics.py                       PSR/DSR, Monte Carlo bootstrap, MAE/MFE/R-multiple, India tax breakdown CSV
+    robustness.py                    Optimiser robustness panel; pass/fail uses trading_rules.robustness_thresholds
   ml/
     patterns.py                      XGBoost importance + OOS holdout/k-fold Wilson & BH-FDR rule mining
   viz/

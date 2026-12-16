@@ -447,7 +447,62 @@ _render_robustness(st.session_state["info"])
     flat = " ".join(str(frame) for frame in frames)
     blob = "\n".join(text) + "\n" + flat
     assert "Robustness panel" in blob
+    assert "Settings thresholds" in blob
+    assert "min_oos_retention" in flat
     assert "PBO (CSCV)" in blob
     assert "1 varying axis" in blob
     assert "Need more than 5 closed trades" in blob
     assert "Out-of-sample" in flat or "0.4" in flat
+
+
+def test_gates_follow_saved_robustness_thresholds(tmp_path, monkeypatch):
+    from tests.test_trading_rules_settings import _isolate
+    from quantdesk.backtest import robustness
+    from quantdesk.costs.trading_rules import load_trading_rules, save_trading_rules
+
+    _isolate(tmp_path, monkeypatch)
+    cfg = load_trading_rules()
+    cfg["robustness"]["min_trades"] = "2"
+    cfg["robustness"]["plateau_score"] = "0.2"
+    cfg["robustness"]["min_sharpe"] = "0.4"
+    cfg["robustness"]["max_drawdown_pct"] = "15"
+    cfg["robustness"]["min_oos_retention"] = "0.5"
+    assert save_trading_rules(cfg) == []
+    report = {
+        "plateau": {"value": 0.5, "reason": None},
+        "ex_top_trades": {"num_trades": 3},
+        "deflated_sharpe": {"sr": 0.8},
+        "is_oos": {"rows": [{"in_sample": 1.0, "out_of_sample": 0.6}], "reason": None},
+    }
+    stats = pd.Series({"# Trades": 3, "Sharpe Ratio": 0.8, "Max. Drawdown [%]": -10.0})
+    gates = robustness.judge(report, stats)
+    by_name = {check["name"]: check for check in gates["checks"]}
+    assert gates["thresholds"]["min_trades"] == 2
+    assert by_name["min_trades"]["passed"] is True
+    assert by_name["plateau_score"]["passed"] is True
+    assert by_name["min_sharpe"]["passed"] is True
+    assert by_name["max_drawdown_pct"]["passed"] is True
+    assert by_name["min_oos_retention"]["actual"] == pytest.approx(0.6)
+    assert by_name["min_oos_retention"]["passed"] is True
+
+    cfg["robustness"]["min_trades"] = "10"
+    cfg["robustness"]["plateau_score"] = "0.9"
+    assert save_trading_rules(cfg) == []
+    tightened = {check["name"]: check for check in robustness.judge(report, stats)["checks"]}
+    assert tightened["min_trades"]["passed"] is False
+    assert tightened["plateau_score"]["passed"] is False
+
+
+def test_walk_forward_omitted_windows_read_trading_rules(tmp_path, monkeypatch):
+    from tests.test_trading_rules_settings import _isolate
+    from quantdesk.backtest.wfo import _windows_from_settings
+    from quantdesk.costs.trading_rules import load_trading_rules, save_trading_rules
+
+    _isolate(tmp_path, monkeypatch)
+    cfg = load_trading_rules()
+    cfg["wfo_n_windows"] = "3"
+    cfg["wfo_oos_frac"] = "0.5"
+    assert save_trading_rules(cfg) == []
+    assert _windows_from_settings(None, None) == (3, 0.5)
+    assert _windows_from_settings(6, None) == (6, 0.5)
+    assert _windows_from_settings(None, 0.25) == (3, 0.25)

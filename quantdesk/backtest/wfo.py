@@ -43,6 +43,22 @@ def _oos_equity(stats, init_cash: float) -> pd.Series:
         return pd.Series([init_cash], dtype="float64")
 
 
+def _windows_from_settings(n_windows, oos_frac) -> tuple[int, float]:
+    """Fill omitted window count and OOS fraction from trading rules."""
+    if n_windows is not None and oos_frac is not None:
+        return int(n_windows), float(oos_frac)
+    try:
+        from quantdesk.costs.trading_rules import wfo_oos_fraction, wfo_windows
+        default_windows, default_oos = int(wfo_windows()), float(wfo_oos_fraction())
+    except Exception:  # noqa: BLE001
+        default_windows, default_oos = 4, 0.4
+    if n_windows is None:
+        n_windows = default_windows
+    if oos_frac is None:
+        oos_frac = default_oos
+    return int(n_windows), float(oos_frac)
+
+
 def window_bounds(
     n_bars: int,
     n_windows: int = 4,
@@ -192,8 +208,8 @@ def walk_forward(
     opt_kwargs: dict,
     maximize: str,
     mode: str = "Grid Search (Exhaustive)",
-    n_windows: int = 4,
-    oos_frac: float = 0.4,
+    n_windows: int | None = None,
+    oos_frac: float | None = None,
     anchored: bool = True,
     n_trials: int | None = None,
     segment: Optional[str] = None,
@@ -215,11 +231,13 @@ def walk_forward(
     Returns ``{windows: DataFrame, stitched_equity: Series, wfe_median, wfe_mean,
     combined_oos_return_pct, is_return_mean_pct, oos_return_mean_pct, n_windows, anchored, error}``.
 
-    ``n_trials`` defaults to the Settings value (30 until you change it).
+    ``n_trials``, ``n_windows`` and ``oos_frac`` default to the Settings values
+    (30 trials, 4 windows, 0.4 out-of-sample until you change them).
     """
     if n_trials is None:
         from quantdesk.costs.trading_rules import wfo_trials
         n_trials = wfo_trials()
+    n_windows, oos_frac = _windows_from_settings(n_windows, oos_frac)
     if not opt_kwargs:
         raise ValueError("Walk-forward needs at least one parameter range to optimise.")
     bounds = window_bounds(len(df), n_windows, oos_frac, anchored, purge=0)
@@ -354,8 +372,8 @@ def walk_forward_options(
     preset: str = "zerodha",
     max_positions: int = 1,
     initial_capital: float = 500_000.0,
-    n_windows: int = 4,
-    oos_frac: float = 0.4,
+    n_windows: int | None = None,
+    oos_frac: float | None = None,
     anchored: bool = True,
     entry_on_next_bar: bool = False,
     horizon: Optional[int] = None,
@@ -383,6 +401,7 @@ def walk_forward_options(
         raise ValueError("Walk-forward needs at least one option signal.")
     if not specs:
         raise ValueError("Walk-forward needs at least one option exit to score.")
+    n_windows, oos_frac = _windows_from_settings(n_windows, oos_frac)
     frame = _chrono(underlying)
     from quantdesk.costs.instruments import square_off_minute
     purge = purge_bars(frame.index, specs, flat_minute=square_off_minute(symbol))
