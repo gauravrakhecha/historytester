@@ -18,7 +18,7 @@ import streamlit as st
 import streamlit.components.v1 as components
 
 from quantdesk.backtest import engine, metrics
-from quantdesk.config import QUALITY_BLOCK_THRESHOLD, QUALITY_WARN_THRESHOLD
+from quantdesk.costs.trading_rules import quality_block_threshold, quality_warn_threshold
 from quantdesk.core import settings_repo
 from quantdesk.core.db import get_download_history
 from quantdesk.costs import india
@@ -501,7 +501,7 @@ def render(ctx) -> None:
                     df.reset_index() if df.index.name == "Timestamp" else df
                 )
                 qscore = qreport.get("quality_score", 100)
-                if qscore < QUALITY_BLOCK_THRESHOLD:
+                if qscore < quality_block_threshold():
                     engine._enforce_quality(df)  # raises ValueError with clear reason
 
                 params = settings_repo.backtest_params()
@@ -569,9 +569,10 @@ def render(ctx) -> None:
         return
 
     qscore = res.get("quality_score", 100)
-    if qscore < QUALITY_WARN_THRESHOLD:
+    warn_at = quality_warn_threshold()
+    if qscore < warn_at:
         issues = ", ".join(res.get("quality_issues") or []) or "n/a"
-        st.warning(f"⚠️ Data quality {qscore}/100 (below {QUALITY_WARN_THRESHOLD}). Issues: {issues}.")
+        st.warning(f"⚠️ Data quality {qscore}/100 (below {warn_at}). Issues: {issues}.")
 
     st.caption(
         f"**Active Run:** {res['symbol']} ({res['interval']}) · "

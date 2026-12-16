@@ -26,7 +26,6 @@ from quantdesk.backtest import metrics
 from quantdesk.backtest import optimizer as _opt
 from quantdesk.backtest.engine import make_backtest
 from quantdesk.backtest.options_premium import (
-    FLAT_MINUTE,
     ExitSpec,
     build_premium_paths,
     evaluate_exit_grid,
@@ -98,38 +97,43 @@ def window_bounds(
     return bounds
 
 
-def session_flat_bars(index) -> int:
-    """Longest same-day hold, in bars, of a fill that is flat by 15:15.
+def session_flat_bars(index, flat_minute: int | None = None) -> int:
+    """Longest same-day hold, in bars, of a fill that is flat by the square-off.
 
     For each calendar day the hold is the index distance from that day's first
-    bar to its last bar still strictly before 15:15. A position opened on the
-    first bar is out on that last bar. Days with no bar before 15:15 contribute
-    nothing. The result is in rows of ``index``, which is how the walk-forward
-    slices the underlying.
+    bar to its last bar still strictly before the square-off (Settings, default
+    15:15). A position opened on the first bar is out on that last bar. Days
+    with no bar before the square-off contribute nothing. The result is in rows
+    of ``index``, which is how the walk-forward slices the underlying.
     """
     idx = pd.DatetimeIndex(pd.to_datetime(index))
     if len(idx) == 0:
         return 0
+    if flat_minute is None:
+        from quantdesk.costs.trading_rules import flat_minute as global_flat
+        flat_minute = global_flat()
+    cutoff = int(flat_minute)
     minutes = idx.hour.to_numpy() * 60 + idx.minute.to_numpy()
     days = idx.normalize()
     longest = 0
     for day in pd.unique(days):
         positions = np.flatnonzero(np.asarray(days == day))
-        tradable = positions[minutes[positions] < FLAT_MINUTE]
+        tradable = positions[minutes[positions] < cutoff]
         if len(tradable) == 0:
             continue
         longest = max(longest, int(tradable[-1] - tradable[0]))
     return int(longest)
 
 
-def purge_bars(index, specs: Sequence[ExitSpec]) -> int:
-    """Purge gap in underlying bars: the longer of the exit time stop and the 15:15 flat.
+def purge_bars(index, specs: Sequence[ExitSpec], flat_minute: int | None = None) -> int:
+    """Purge gap in underlying bars: the longer of the exit time stop and the flat.
 
     The time stop is the largest ``ExitSpec.time_bars`` in ``specs`` (a spec with
-    no time stop contributes 0). The session flat is :func:`session_flat_bars`.
-    The walk-forward leaves this many bars out of both samples, between the
-    in-sample end and the out-of-sample start, so a trade opened on the last
-    in-sample bar is already flat before the out-of-sample slice.
+    no time stop contributes 0). The session flat is :func:`session_flat_bars`
+    at ``flat_minute`` (Settings square-off, default 15:15). The walk-forward
+    leaves this many bars out of both samples, between the in-sample end and
+    the out-of-sample start, so a trade opened on the last in-sample bar is
+    already flat before the out-of-sample slice.
     """
     stop = 0
     for spec in specs or []:
@@ -137,7 +141,7 @@ def purge_bars(index, specs: Sequence[ExitSpec]) -> int:
         if bars is None:
             continue
         stop = max(stop, int(bars))
-    return max(int(stop), session_flat_bars(index))
+    return max(int(stop), session_flat_bars(index, flat_minute))
 
 
 def _stitch_equity(segments: list, init_cash: float) -> tuple[pd.Series, float]:
@@ -191,7 +195,7 @@ def walk_forward(
     n_windows: int = 4,
     oos_frac: float = 0.4,
     anchored: bool = True,
-    n_trials: int = 30,
+    n_trials: int | None = None,
     segment: Optional[str] = None,
     slippage: float = 0.0,
     preset: Optional[str] = None,
@@ -210,7 +214,12 @@ def walk_forward(
 
     Returns ``{windows: DataFrame, stitched_equity: Series, wfe_median, wfe_mean,
     combined_oos_return_pct, is_return_mean_pct, oos_return_mean_pct, n_windows, anchored, error}``.
+
+    ``n_trials`` defaults to the Settings value (30 until you change it).
     """
+    if n_trials is None:
+        from quantdesk.costs.trading_rules import wfo_trials
+        n_trials = wfo_trials()
     if not opt_kwargs:
         raise ValueError("Walk-forward needs at least one parameter range to optimise.")
     bounds = window_bounds(len(df), n_windows, oos_frac, anchored, purge=0)
@@ -375,7 +384,8 @@ def walk_forward_options(
     if not specs:
         raise ValueError("Walk-forward needs at least one option exit to score.")
     frame = _chrono(underlying)
-    purge = purge_bars(frame.index, specs)
+    from quantdesk.costs.instruments import square_off_minute
+    purge = purge_bars(frame.index, specs, flat_minute=square_off_minute(symbol))
     bounds = window_bounds(len(frame), n_windows, oos_frac, anchored, purge=purge)
     span = max((int(spec.time_bars) for spec in specs if spec.time_bars is not None), default=0)
     path_horizon = max(375, span, int(horizon) if horizon else 0)

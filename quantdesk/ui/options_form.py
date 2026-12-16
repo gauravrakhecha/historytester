@@ -7,9 +7,8 @@ from __future__ import annotations
 import streamlit as st
 
 from quantdesk.backtest.options_premium import default_options_config, normalize_options_config
-from quantdesk.costs.reference import SYMBOLS
-
-_STRIKES = ("ATM", "ITM1", "ITM2", "ITM3", "OTM1", "OTM2", "OTM3")
+from quantdesk.costs.instruments import listed_underlyings
+from quantdesk.costs.trading_rules import strike_choices
 
 
 def render_options_fields(prefix: str, defaults: dict | None, *, include_enable: bool) -> dict:
@@ -24,10 +23,13 @@ def render_options_fields(prefix: str, defaults: dict | None, *, include_enable:
             key=f"{prefix}_optx_enabled",
             help="Keep these rules as the signal. The Backtester fills them on expired option premiums.",
         )
+    names = list(listed_underlyings())
+    if base.get("symbol") and base["symbol"] not in names:
+        names.append(base["symbol"])
     symbol = st.selectbox(
         "Index",
-        list(SYMBOLS),
-        index=list(SYMBOLS).index(base["symbol"]) if base.get("symbol") in SYMBOLS else 0,
+        names,
+        index=names.index(base["symbol"]) if base.get("symbol") in names else 0,
         key=f"{prefix}_optx_symbol",
         help="Selects the dated lot, weekly expiry, strike step and charge row. SENSEX and BANKEX use BSE options.",
     )
@@ -38,7 +40,7 @@ def render_options_fields(prefix: str, defaults: dict | None, *, include_enable:
         help="Nearest weekly expiry that still has at least this many calendar days left.",
     )
     strike_now = str(base.get("strike") or "ATM")
-    choices = list(_STRIKES)
+    choices = strike_choices()
     if strike_now not in choices:
         choices.append(strike_now)
     strike = c2.selectbox(
@@ -55,7 +57,7 @@ def render_options_fields(prefix: str, defaults: dict | None, *, include_enable:
         "Time stop (bars, 0 = off)", min_value=0, max_value=375,
         value=int(base["time_bars"]) if base.get("time_bars") not in (None, "") else 0,
         step=1, key=f"{prefix}_optx_time",
-        help="Exit at that bar's close. 0 turns the time stop off. 15:15 still flattens the trade.",
+        help="Exit at that bar's close. 0 turns the time stop off. The square-off in Settings (default 15:15) still flattens the trade.",
     )
     target = c5.number_input(
         "Target %", min_value=0.0, value=float(base.get("target_pct") or 0.0) * 100.0,

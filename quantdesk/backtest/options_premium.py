@@ -69,13 +69,13 @@ _REASON = {1: "stop", 2: "target", 3: "trail", 4: "signal", 5: "time", 6: "flat"
 def charges_segment(symbol: str) -> str:
     """Charge-model segment for an option on ``symbol``.
 
-    ``SENSEX`` and ``BANKEX`` are passed through so :func:`compute_trade_charges`
-    selects BSE Options. Every other supported index uses the NSE ``Options`` row.
+    Reads the instrument table in Settings. With the seeded table, ``SENSEX`` and
+    ``BANKEX`` are passed through so :func:`compute_trade_charges` selects BSE
+    Options, and every other supported index uses the NSE ``Options`` row. A saved
+    ``charge_segment`` that is not the seed value is used as written.
     """
-    name = normalize_symbol(symbol)
-    if name in {"SENSEX", "BANKEX"}:
-        return name
-    return "Options"
+    from quantdesk.costs.instruments import charge_segment_for
+    return charge_segment_for(symbol, derivative="options")
 
 
 def infer_index_symbol(label: str) -> Optional[str]:
@@ -258,6 +258,7 @@ class PremiumPaths:
     times: np.ndarray
     signal_at: np.ndarray
     skipped: dict = field(default_factory=dict)
+    flat_minute: int = FLAT_MINUTE
 
 
 @dataclass
@@ -268,17 +269,39 @@ class OptionsResult:
     spec: ExitSpec
 
 
+def _option_settings() -> dict:
+    try:
+        from quantdesk.costs.trading_rules import option_defaults
+        return option_defaults()
+    except Exception:  # noqa: BLE001
+        return {
+            "min_days": 1,
+            "strike": "ATM",
+            "slippage": 0.0,
+            "max_positions": 1,
+            "time_bars": 15,
+            "expiry_series": "weekly",
+            "max_strike_steps": 3,
+            "premium_data_dir": "",
+        }
+
+
 def default_options_config() -> dict:
-    """Builder and Backtester defaults. ``enabled`` starts off."""
+    """Builder and Backtester defaults. ``enabled`` starts off.
+
+    Numeric defaults come from Settings (trading rules). They match the old
+    literals until those rules are edited.
+    """
+    opt = _option_settings()
     return {
         "enabled": False,
         "symbol": "NIFTY",
-        "min_days": 1,
-        "strike": "ATM",
-        "slippage": 0.0,
-        "max_positions": 1,
-        "premium_root": "",
-        "time_bars": 15,
+        "min_days": int(opt["min_days"]),
+        "strike": str(opt["strike"] or "ATM"),
+        "slippage": float(opt["slippage"]),
+        "max_positions": int(opt["max_positions"]),
+        "premium_root": str(opt.get("premium_data_dir") or ""),
+        "time_bars": int(opt["time_bars"]),
         "target_pct": 0.0,
         "stop_pct": 0.0,
         "trail_pct": 0.0,
@@ -304,6 +327,8 @@ def normalize_options_config(raw: Optional[dict]) -> dict:
         raise ValueError("slippage is points per side and cannot be negative.")
     cfg["max_positions"] = max(1, int(raw.get("max_positions", cfg["max_positions"])))
     cfg["premium_root"] = str(raw.get("premium_root", cfg["premium_root"]) or "").strip()
+    if not cfg["premium_root"]:
+        cfg["premium_root"] = str(_option_settings().get("premium_data_dir") or "").strip()
     time_bars = raw.get("time_bars", cfg["time_bars"])
     cfg["time_bars"] = None if time_bars in (None, "", "none") else max(0, int(time_bars))
     for key in ("target_pct", "stop_pct", "trail_pct"):
@@ -354,6 +379,7 @@ def build_premium_paths(
     strike: str | int = "ATM",
     horizon: int = 375,
     entry_on_next_bar: bool = True,
+    series: str | None = None,
 ) -> PremiumPaths:
     """Align each signal to an option path.
 
@@ -365,6 +391,10 @@ def build_premium_paths(
     """
     name = normalize_symbol(symbol)
     horizon = max(1, int(horizon))
+    from quantdesk.costs.instruments import square_off_minute
+    flat = int(square_off_minute(name))
+    if not series:
+        series = str(_option_settings().get("expiry_series") or "weekly")
     under = _underlying_frame(underlying)
     sig = _normalize_signals(signals)
     known_expiries = store.expiries(name)
@@ -383,7 +413,7 @@ def build_premium_paths(
             skip("no_next_bar")
             continue
         fill_time = pd.Timestamp(index[pos])
-        if _clock_minute(fill_time) >= FLAT_MINUTE:
+        if _clock_minute(fill_time) >= flat:
             skip("after_flat")
             continue
         spot = float(under["open"].iloc[pos])
@@ -391,7 +421,7 @@ def build_premium_paths(
             skip("bad_spot")
             continue
         try:
-            expiry = select_expiry(known_expiries, fill_time.date(), min_days, symbol=name)
+            expiry = select_expiry(known_expiries, fill_time.date(), min_days, symbol=name, series=series)
         except (LookupError, ValueError):
             skip("no_expiry")
             continue
@@ -410,7 +440,7 @@ def build_premium_paths(
         if arrays is None:
             skip("no_contract")
             continue
-        window = _window(arrays, fill_time, horizon)
+        window = _window(arrays, fill_time, horizon, flat)
         if window is None:
             skip("no_bar")
             continue
@@ -463,6 +493,7 @@ def build_premium_paths(
         times=times,
         signal_at=signal_at,
         skipped=skipped,
+        flat_minute=flat,
     )
 
 
@@ -476,10 +507,11 @@ def resolve_exits(paths: PremiumPaths, spec: ExitSpec) -> tuple[np.ndarray, np.n
     """
     n, width = paths.close.shape
     entry = paths.open[:, 0].astype(float)
+    flat = int(getattr(paths, "flat_minute", FLAT_MINUTE) or FLAT_MINUTE)
     tradable = np.zeros((n, width), dtype=bool)
     for col in range(width):
         clock = _clock_minutes(paths.times[:, col])
-        tradable[:, col] = paths.valid[:, col] & (clock < FLAT_MINUTE)
+        tradable[:, col] = paths.valid[:, col] & (clock < flat)
     last = np.where(tradable, np.arange(width), -1).max(axis=1)
     exit_k = np.full(n, -1, dtype=int)
     exit_px = np.full(n, np.nan)
@@ -536,7 +568,7 @@ def resolve_exits(paths: PremiumPaths, spec: ExitSpec) -> tuple[np.ndarray, np.n
             chosen = np.where(hit, 5, chosen)
             price = np.where(hit, closed, price)
         clock = _clock_minutes(paths.times[:, k])
-        session_end = here & (chosen == 0) & (k == last) & (clock >= FLAT_MINUTE - 1)
+        session_end = here & (chosen == 0) & (k == last) & (clock >= flat - 1)
         data_end = here & (chosen == 0) & (k == last) & ~session_end
         chosen = np.where(session_end, 6, chosen)
         price = np.where(session_end, closed, price)
@@ -885,17 +917,18 @@ def _load_contract(store, cache, symbol, expiry, strike, right):
     return packed
 
 
-def _window(arrays: dict, fill_time: pd.Timestamp, horizon: int) -> Optional[dict]:
+def _window(arrays: dict, fill_time: pd.Timestamp, horizon: int, flat_minute: int = FLAT_MINUTE) -> Optional[dict]:
     fill = np.datetime64(pd.Timestamp(fill_time).floor("min"), "ns")
     times = arrays["times"]
     loc = int(np.searchsorted(times, fill))
     if loc >= len(times) or times[loc] != fill:
         return None
-    if _clock_minute(pd.Timestamp(fill)) >= FLAT_MINUTE:
+    flat = int(flat_minute)
+    if _clock_minute(pd.Timestamp(fill)) >= flat:
         return None
     end = min(len(times), loc + horizon + 1)
     clock = _clock_minutes(times[loc:end])
-    keep = int(np.argmax(clock >= FLAT_MINUTE)) if np.any(clock >= FLAT_MINUTE) else len(clock)
+    keep = int(np.argmax(clock >= flat)) if np.any(clock >= flat) else len(clock)
     if keep <= 0:
         return None
     sl = slice(loc, loc + keep)

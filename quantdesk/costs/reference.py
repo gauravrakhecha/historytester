@@ -261,11 +261,16 @@ def normalize_symbol(symbol: str) -> str:
     """Canonical underlying symbol, or ``ValueError`` when it is not one of the five."""
     key = " ".join(str(symbol or "").strip().upper().split())
     found = _SYMBOL_ALIASES.get(key)
-    if found is None:
-        raise ValueError(
-            f"Unknown symbol {symbol!r}. Expected one of {', '.join(SYMBOLS)}."
-        )
-    return found
+    if found is not None:
+        return found
+    from quantdesk.costs.instruments import match_underlying
+    extra = match_underlying(key)
+    if extra is not None:
+        return extra
+    raise ValueError(
+        f"Unknown symbol {symbol!r}. Expected one of {', '.join(SYMBOLS)}, "
+        "or a symbol you added in Settings."
+    )
 
 
 def _compiled_lots():
@@ -325,6 +330,39 @@ _EXPIRIES = _compiled_expiries()
 _STRIKES = _compiled_strikes()
 
 
+def seed_tables() -> dict:
+    """Raw OpenAlgo-derived rows. Settings seeds from these and does not rewrite them."""
+    return {"lots": _LOT_ROWS, "expiries": _EXPIRY_ROWS, "strikes": _STRIKE_ROWS}
+
+
+def compiled_seed_lots():
+    """Compiled lot rows used when Settings has no instrument override."""
+    return _LOTS
+
+
+def compiled_seed_expiries():
+    return _EXPIRIES
+
+
+def compiled_seed_strikes():
+    return _STRIKES
+
+
+def _active_lots(segment: str | None = None):
+    from quantdesk.costs.instruments import active_lot_rows
+    return active_lot_rows(segment)
+
+
+def _active_expiries(segment: str | None = None):
+    from quantdesk.costs.instruments import active_expiry_rows
+    return active_expiry_rows(segment)
+
+
+def _active_strikes(segment: str | None = None):
+    from quantdesk.costs.instruments import active_strike_rows
+    return active_strike_rows(segment)
+
+
 def _pick(rows: list[dict], value_key: str = "value") -> dict:
     if not rows:
         raise LookupError("no reference row")
@@ -344,9 +382,9 @@ def _pick(rows: list[dict], value_key: str = "value") -> dict:
     return chosen[0]
 
 
-def _lot_row(symbol: str, on: date, expiry: date) -> dict:
+def _lot_row(symbol: str, on: date, expiry: date, segment: str | None = None) -> dict:
     matched = [
-        row for row in _LOTS
+        row for row in _active_lots(segment)
         if row["symbol"] == symbol
         and _covers(row["valid_from"], row["valid_to"], on)
         and _covers(row["expiry_from"], row["expiry_to"], expiry)
@@ -363,7 +401,7 @@ def _lot_row(symbol: str, on: date, expiry: date) -> dict:
         ) from exc
 
 
-def _expiry_row(symbol: str, on: date, series: str) -> dict:
+def _expiry_row(symbol: str, on: date, series: str, segment: str | None = None) -> dict:
     key = str(series or "weekly").strip().lower()
     if key in {"week", "w"}:
         key = "weekly"
@@ -372,7 +410,7 @@ def _expiry_row(symbol: str, on: date, series: str) -> dict:
     if key not in {"weekly", "monthly"}:
         raise ValueError('series must be "weekly" or "monthly".')
     matched = [
-        row for row in _EXPIRIES
+        row for row in _active_expiries(segment)
         if row["symbol"] == symbol and row["series"] == key and _covers(row["valid_from"], row["valid_to"], on)
     ]
     if not matched:
@@ -387,9 +425,9 @@ def _expiry_row(symbol: str, on: date, series: str) -> dict:
         ) from exc
 
 
-def _strike_row(symbol: str, on: date) -> dict:
+def _strike_row(symbol: str, on: date, segment: str | None = None) -> dict:
     matched = [
-        row for row in _STRIKES
+        row for row in _active_strikes(segment)
         if row["symbol"] == symbol and _covers(row["valid_from"], row["valid_to"], on)
     ]
     if not matched:
@@ -471,6 +509,18 @@ def _verification(table: str, symbol: str, on: date, value, series: str) -> str:
 
 
 def _describe(table: str, row: dict, on: date, series: str) -> dict:
+    if row.get("user"):
+        verified = bool(row.get("verified"))
+        return {
+            "value": row["value"],
+            "source": row.get("source") or "",
+            "status": "verified" if verified else "unverified",
+            "openalgo_status": row.get("openalgo_status") or ("verified" if verified else "unverified"),
+            "checked_against": "",
+            "note": row.get("note") or "",
+            "symbol": row["symbol"],
+            "exchange": row.get("exchange") or "",
+        }
     checked = _verification(table, row["symbol"], on, row["value"], series)
     return {
         "value": row["value"],
@@ -484,7 +534,7 @@ def _describe(table: str, row: dict, on: date, series: str) -> dict:
     }
 
 
-def lot_size(symbol: str, on, expiry=None) -> int:
+def lot_size(symbol: str, on, expiry=None, *, segment: str | None = None) -> int:
     """Lot size in units for ``symbol`` on trade date ``on``.
 
     ``expiry`` is the contract expiry. When it is omitted, ``on`` is the expiry
@@ -495,10 +545,10 @@ def lot_size(symbol: str, on, expiry=None) -> int:
     name = normalize_symbol(symbol)
     traded = _as_date(on, "on")
     expires = traded if expiry is None else _as_date(expiry, "expiry")
-    return int(_lot_row(name, traded, expires)["value"])
+    return int(_lot_row(name, traded, expires, segment)["value"])
 
 
-def expiry_weekday(symbol: str, on, series: str = "weekly") -> Optional[str]:
+def expiry_weekday(symbol: str, on, series: str = "weekly", *, segment: str | None = None) -> Optional[str]:
     """Expiry weekday of ``symbol`` for a date in that rule's period.
 
     ``series`` is ``"weekly"`` (the default) or ``"monthly"``. Returns a weekday
@@ -506,27 +556,27 @@ def expiry_weekday(symbol: str, on, series: str = "weekly") -> Optional[str]:
     """
     name = normalize_symbol(symbol)
     day = _as_date(on, "on")
-    return _expiry_row(name, day, series)["value"]
+    return _expiry_row(name, day, series, segment)["value"]
 
 
-def strike_step(symbol: str, on) -> int:
+def strike_step(symbol: str, on, *, segment: str | None = None) -> int:
     """Near-the-money strike interval, in index points, for ``symbol`` on ``on``."""
     name = normalize_symbol(symbol)
     day = _as_date(on, "on")
-    return int(_strike_row(name, day)["value"])
+    return int(_strike_row(name, day, segment)["value"])
 
 
-def reference_source(table: str, symbol: str, on, expiry=None, series: str = "weekly") -> dict:
+def reference_source(table: str, symbol: str, on, expiry=None, series: str = "weekly", *, segment: str | None = None) -> dict:
     """Source and verification status for one lookup. See the module docstring."""
     kind = str(table or "").strip().lower()
     name = normalize_symbol(symbol)
     day = _as_date(on, "on")
     if kind == "lot_size":
         expires = day if expiry is None else _as_date(expiry, "expiry")
-        row = _lot_row(name, day, expires)
+        row = _lot_row(name, day, expires, segment)
         return _describe(kind, row, day, "weekly")
     if kind == "expiry_weekday":
-        row = _expiry_row(name, day, series)
+        row = _expiry_row(name, day, series, segment)
         resolved = str(series or "weekly").strip().lower()
         if resolved in {"week", "w"}:
             resolved = "weekly"
@@ -534,6 +584,6 @@ def reference_source(table: str, symbol: str, on, expiry=None, series: str = "we
             resolved = "monthly"
         return _describe(kind, row, day, resolved)
     if kind == "strike_step":
-        row = _strike_row(name, day)
+        row = _strike_row(name, day, segment)
         return _describe(kind, row, day, "weekly")
     raise ValueError('table must be "lot_size", "expiry_weekday" or "strike_step".')
