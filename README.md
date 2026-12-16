@@ -258,3 +258,7 @@ python tests/verify_features.py
 ## BSE charges and index reference tables
 
 - SENSEX and BANKEX futures and options use BSE rows in the India charge schedules (NSE Futures and Options are unchanged), and `quantdesk.costs.reference` gives dated lot size, expiry weekday and strike step for NIFTY, BANKNIFTY, FINNIFTY, SENSEX and BANKEX (`docs/bse-charges-and-reference.md`).
+
+## Options premium backtests
+
+- Signals on the index or futures fill on expired option premiums (nearest weekly, ATM/ITM/OTM, intraday exits, dated lots, India charges including BSE). See `docs/options-premium-backtests.md`.

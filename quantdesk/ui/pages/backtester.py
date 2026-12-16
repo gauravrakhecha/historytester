@@ -20,6 +20,18 @@ import streamlit.components.v1 as components
 
 from quantdesk.backtest import batch as batch_mod
 from quantdesk.backtest import engine, metrics, wfo
+from quantdesk.backtest.options_premium import (
+    build_premium_paths,
+    charges_segment,
+    default_exit_grid,
+    evaluate_exit_grid,
+    exit_spec_from_config,
+    infer_index_symbol,
+    metrics_table,
+    run_options_backtest,
+    signals_from_strategy,
+)
+from quantdesk.data.option_premiums import PremiumStore, UpstoxExpiredSource, sync_premiums
 from quantdesk.backtest.optimizer import PSR_OBJECTIVE
 from quantdesk.config import QUALITY_BLOCK_THRESHOLD, QUALITY_WARN_THRESHOLD
 from quantdesk.core import db, settings_repo
@@ -29,6 +41,7 @@ from quantdesk.costs import india
 from quantdesk.data.loader import load_indexed
 from quantdesk.data.quality import validate as validate_quality
 from quantdesk.strategy.models import OHLCV, classify_columns, safe_name, selectable_columns
+from quantdesk.ui.options_form import render_options_fields
 from quantdesk.viz import charts
 from quantdesk.viz.charts import render_openalgo_backtest, render_plotly_backtest
 
@@ -311,6 +324,175 @@ def _build_optimizable():
     return optimizable
 
 
+def _jsonable_metrics(metrics: dict) -> dict:
+    out = {}
+    for key, value in metrics.items():
+        if key == "skipped":
+            continue
+        if isinstance(value, float) and (value != value or value in (float("inf"), float("-inf"))):
+            out[key] = None
+        else:
+            out[key] = value
+    return out
+
+
+def _render_options_sync(ctx, cfg: dict) -> None:
+    """Download expired premiums only when the user clicks Sync."""
+    root = str(cfg.get("premium_root") or "")
+    with st.expander("Sync Upstox expired premiums into this folder"):
+        st.caption("Uses the Upstox login already open in the sidebar. Nothing is requested until you click Sync.")
+        instrument_key = st.text_input(
+            "Underlying instrument key",
+            key="bt_optx_ikey",
+            help="For example NSE_INDEX|Nifty 50 or BSE_INDEX|SENSEX.",
+        )
+        left, right = st.columns(2)
+        start = left.date_input("Expiry from", key="bt_optx_from")
+        end = right.date_input("Expiry to", key="bt_optx_to")
+        cap = st.number_input("Max contracts", min_value=1, value=40, step=1, key="bt_optx_cap")
+        if not st.button("Sync expired premiums", key="bt_optx_sync"):
+            return
+        authenticated = bool(getattr(ctx, "is_authenticated", False)) and getattr(ctx, "broker", "") == "Upstox"
+        token = str((getattr(ctx, "auth_dict", None) or {}).get("access_token") or "")
+        if not authenticated or not token:
+            st.error("Log in with Upstox in the sidebar before syncing.")
+            return
+        if not root:
+            st.error("Set a premium parquet folder first.")
+            return
+        if not instrument_key.strip():
+            st.error("Enter the underlying instrument key.")
+            return
+        try:
+            stats = sync_premiums(
+                PremiumStore(root),
+                symbol=cfg["symbol"],
+                instrument_key=instrument_key.strip(),
+                source=UpstoxExpiredSource(token),
+                expiry_from=start,
+                expiry_to=end,
+                max_contracts=int(cap),
+            )
+        except Exception as exc:  # noqa: BLE001 — the token must not reach the page
+            st.error(str(exc).replace(token, "***"))
+            return
+        st.success(
+            f"Wrote {stats['written']} contracts ({stats['empty']} empty) "
+            f"across {stats['expiries']} expiries."
+        )
+
+
+def _run_options_ui(selected_file, selected_row, code: str, options_cfg: dict, preset: str) -> None:
+    """Fill the compiled strategy's signals on expired option premiums."""
+    root = str(options_cfg.get("premium_root") or "")
+    if not root or not os.path.isdir(root):
+        st.error("Set a premium parquet folder that exists, or sync expired contracts into one.")
+        return
+    df = load_indexed(selected_file)
+    ok, _report = _quality_gate(df)
+    if not ok:
+        return
+    params = settings_repo.backtest_params()
+    init_cash = float(params["initial_capital"])
+    with st.spinner("Reading option premiums and simulating exits..."):
+        signals = signals_from_strategy(code, df)
+        if signals.empty:
+            st.warning("The strategy produced no trades on this dataset, so there is nothing to fill on options.")
+            return
+        spec = exit_spec_from_config(options_cfg, name="selected")
+        store = PremiumStore(root)
+        symbol = options_cfg["symbol"]
+        shared = dict(
+            slippage=float(options_cfg["slippage"]),
+            preset=preset,
+            max_positions=int(options_cfg["max_positions"]),
+            initial_capital=init_cash,
+        )
+        grid = None
+        if options_cfg.get("compare_grid"):
+            paths = build_premium_paths(
+                symbol, df, signals, store,
+                min_days=int(options_cfg["min_days"]),
+                strike=options_cfg["strike"],
+                entry_on_next_bar=False,
+            )
+            specs = [spec] + [item for item in default_exit_grid() if item.name != spec.name]
+            results = evaluate_exit_grid(symbol, paths, specs, **shared)
+            grid = metrics_table(results)
+            result = results[0]
+        else:
+            result = run_options_backtest(
+                symbol, df, signals, store, spec,
+                min_days=int(options_cfg["min_days"]),
+                strike=options_cfg["strike"],
+                entry_on_next_bar=False,
+                **shared,
+            )
+    st.subheader("Options premium result")
+    st.caption(
+        f"Charges segment **{charges_segment(symbol)}** · preset **{preset}** · "
+        f"slippage {options_cfg['slippage']} points per side · "
+        f"max positions {options_cfg['max_positions']}."
+    )
+    skipped = (result.metrics.get("skipped") or {})
+    if skipped:
+        st.caption("Skipped signals: " + ", ".join(f"{key} {value}" for key, value in sorted(skipped.items())))
+    if grid is not None and not grid.empty:
+        st.markdown("##### Exit grid on the same premium paths")
+        st.dataframe(grid, width="stretch")
+    stats = result.metrics
+    a, b, c, d = st.columns(4)
+    a.metric("Trades", int(stats.get("n") or 0))
+    b.metric("Net", f"₹{float(stats.get('net') or 0):,.0f}")
+    c.metric("Win rate", f"{float(stats.get('win_rate_pct') or 0):.1f}%")
+    d.metric("Max drawdown", f"₹{float(stats.get('max_drawdown') or 0):,.0f}")
+    e, f, g, h = st.columns(4)
+    factor = stats.get("profit_factor", 0)
+    e.metric("Profit factor", "inf" if factor == float("inf") else round(float(factor), 2))
+    f.metric("Charges", f"₹{float(stats.get('total_charges') or 0):,.2f}")
+    g.metric("Return", f"{float(stats.get('return_pct') or 0):.2f}%")
+    h.metric("Avg points", f"{float(stats.get('avg_points') or 0):.2f}")
+    if result.trades.empty:
+        st.info("No option trades. Check the premium folder, the weekly expiry and the strike.")
+        return
+    view = result.trades.copy()
+    for col in view.select_dtypes(include=["float"]).columns:
+        view[col] = view[col].round(4)
+    st.dataframe(view, width="stretch")
+    st.download_button(
+        "Trade log (CSV)",
+        data=result.trades.to_csv(index=False).encode("utf-8"),
+        file_name="options_premium_trades.csv",
+        mime="text/csv",
+    )
+    if result.equity is not None and not result.equity.empty:
+        st.line_chart(result.equity.set_index("time")[["equity"]])
+    try:
+        db.insert_backtest({
+            "strategy_name": (st.session_state.get("strategy_label") or "Options") + " (options)",
+            "symbol": symbol,
+            "timeframe": str(getattr(selected_row, "interval", "")),
+            "start_date": str(getattr(selected_row, "start_date", "")),
+            "end_date": str(getattr(selected_row, "end_date", "")),
+            "parameters": json.dumps({"options": options_cfg, "preset": preset}),
+            "return_pct": stats.get("return_pct"),
+            "max_drawdown_pct": stats.get("max_drawdown_pct"),
+            "win_rate_pct": stats.get("win_rate_pct"),
+            "num_trades": stats.get("n"),
+            "plot_file": "options_premium",
+            "full_stats": json.dumps(_jsonable_metrics(stats)),
+            "strategy_config": json.dumps(options_cfg),
+            "profit_factor": None if factor == float("inf") else factor,
+            "expectancy_pct": stats.get("expectancy"),
+            "segment": charges_segment(symbol),
+            "total_charges": stats.get("total_charges"),
+            "net_return_pct": stats.get("return_pct"),
+        })
+        st.success("Options backtest saved to the database.")
+    except Exception as exc:  # noqa: BLE001
+        st.caption(f"The result is above. Saving it failed: {exc}")
+
+
 def _render_single(ctx, history):
     if history.empty:
         st.warning("No downloaded data found. Please download data first.")
@@ -381,9 +563,39 @@ def _render_single(ctx, history):
         help="OpenAlgo Interactive renders fast offline canvas candlesticks, overlays, sub-panels, and trade markers.",
     )
 
+    saved_options = dict(st.session_state.get("options_execution") or {})
+    if "symbol" not in (st.session_state.get("options_execution") or {}):
+        guessed = infer_index_symbol(str(getattr(selected_row, "symbol", "") or ""))
+        if guessed:
+            saved_options["symbol"] = guessed
+    execute_on_options = st.checkbox(
+        "Execute on options",
+        value=bool(saved_options.get("enabled")),
+        key="bt_execute_on_options",
+        help="Signals stay on this dataset. Fills, lots and charges are the expired option's.",
+    )
+    options_cfg = None
+    if execute_on_options:
+        st.caption(
+            "The compiled strategy only supplies entry and exit times. "
+            "Premium paths are built once; an exit grid reuses them. "
+            "The index optimizer is not applied in this mode."
+        )
+        options_cfg = render_options_fields("bt", {**saved_options, "enabled": True}, include_enable=False)
+        options_cfg["enabled"] = True
+        st.session_state["options_execution"] = options_cfg
+        _render_options_sync(ctx, options_cfg)
+
     if st.button("Run Backtest", width="stretch"):
         if not os.path.exists(selected_file):
             st.error("Data file not found on disk.")
+            return
+        if options_cfg is not None:
+            try:
+                _run_options_ui(selected_file, selected_row, code, options_cfg, preset)
+            except Exception as exc:  # noqa: BLE001 — show the failure on the page
+                st.error(f"Options backtest failed: {exc}")
+                st.code(traceback.format_exc(), language="text")
             return
         with st.spinner("Running Backtest..."):
             try:
@@ -599,7 +811,7 @@ def _render_single(ctx, history):
                 st.code(traceback.format_exc(), language="text")
 
     # #C Walk-forward analysis (independent of the Run-Backtest button; reuses the optimizer config)
-    if enable_optimizer and opt_kwargs_dynamic:
+    if enable_optimizer and opt_kwargs_dynamic and not execute_on_options:
         maximize_key = _MAXIMIZE_MAP.get(opt_maximize, "Return [%]")
         _render_walk_forward(selected_file, code, opt_kwargs_dynamic, maximize_key, opt_mode,
                              int(n_trials), settings_repo.backtest_params(), segment, preset)
@@ -713,5 +925,10 @@ Point the app to a folder of data files; the engine runs your strategy on each (
 shows a comparison table with an AVERAGE row. Failed files are listed separately.
 
 All amounts are in **₹** — configure initial capital in Settings.
+
+### Execute on options
+Turn on **Execute on options** to keep the compiled rules as signals on the index or futures
+and fill them on expired option premiums (nearest weekly, ATM/ITM/OTM, flat by 15:15).
+Point the premium folder at Parquet written for that index. SENSEX and BANKEX use the BSE charge row.
             """
         )
