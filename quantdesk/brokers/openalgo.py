@@ -140,6 +140,34 @@ def _normalize_interval(interval: Any) -> str:
     return raw
 
 
+_PAPER_MODES = frozenset({"analyze", "sandbox", "paper"})
+
+
+def connection_mode_label(
+    info: Mapping | None = None,
+    *,
+    reachable: bool | None = None,
+    ping_ok: bool | None = None,
+) -> str:
+    """Paper, Live, Unknown, Error, or Unreachable.
+
+    A failed or missing analyzer read is Unknown. It is Live only when the
+    probe explicitly reported live mode. Unreachable and Error are for the
+    host and the ping, before any analyzer label is chosen.
+    """
+    if reachable is False:
+        return "Unreachable"
+    if ping_ok is False:
+        return "Error"
+    data = dict(info or {})
+    mode = str(data.get("mode") or "").strip().lower()
+    if bool(data.get("analyzer_active")) or mode in _PAPER_MODES:
+        return "Paper"
+    if mode == "live":
+        return "Live"
+    return "Unknown"
+
+
 def ping_openalgo(host_url: str, api_key: str, timeout: float = 5.0) -> tuple[bool, dict]:
     """Check OpenAlgo connectivity via the execution adapter (ping + analyzer).
 

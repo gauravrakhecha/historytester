@@ -28,7 +28,7 @@ COLUMNS = (
     "lot_size", "weekly_expiry", "monthly_expiry", "strike_step",
     "tick_size", "freeze_qty",
     "session_open", "session_close", "square_off",
-    "charge_segment", "verified", "source", "notes",
+    "charge_segment", "verified", "openalgo_status", "source", "notes",
 )
 
 _WEEKDAYS = {
@@ -90,6 +90,11 @@ def _as_bool(value) -> bool:
     return str(value or "").strip().lower() in {"1", "true", "yes", "y"}
 
 
+def _openalgo_status_text(value) -> str:
+    text = str(value or "").strip().lower()
+    return text if text in {"verified", "unverified"} else ""
+
+
 def _profile(symbol: str, segment: str) -> dict:
     charge = _SEED_CHARGE.get((symbol, segment), "Options" if segment == "Options" else "Futures")
     exchange = "BFO" if symbol in {"SENSEX", "BANKEX"} else "NFO"
@@ -121,7 +126,8 @@ def default_instrument_rules() -> dict:
                 "expiry_from": expiry_from,
                 "expiry_to": expiry_to,
                 "lot_size": str(int(lot)),
-                "verified": status == "verified",
+                "verified": False,
+                "openalgo_status": status if status in {"verified", "unverified"} else "unverified",
                 "source": source,
                 "notes": note,
             })
@@ -137,7 +143,8 @@ def default_instrument_rules() -> dict:
                 "segment": segment,
                 "effective_from": valid_from,
                 "effective_to": valid_to,
-                "verified": status == "verified",
+                "verified": False,
+                "openalgo_status": status if status in {"verified", "unverified"} else "unverified",
                 "source": source,
                 "notes": note,
             })
@@ -154,7 +161,8 @@ def default_instrument_rules() -> dict:
                 "effective_from": valid_from,
                 "effective_to": valid_to,
                 "strike_step": str(int(step)),
-                "verified": status == "verified",
+                "verified": False,
+                "openalgo_status": status if status in {"verified", "unverified"} else "unverified",
                 "source": source,
                 "notes": note,
             })
@@ -324,9 +332,15 @@ def normalize_row(raw: dict, index: int) -> tuple[dict | None, list[str]]:
         "square_off": clocks["square_off"],
         "charge_segment": charge,
         "verified": _as_bool(raw.get("verified")),
+        "openalgo_status": _openalgo_status_text(raw.get("openalgo_status")) or "unverified",
         "source": _cell(raw.get("source"))[:500],
         "notes": _cell(raw.get("notes"))[:1000],
     })
+    # Rows saved before openalgo_status existed stored OpenAlgo's flag in `verified`.
+    # Keep that flag as openalgo_status and leave QuantDesk's checkbox unset.
+    if "openalgo_status" not in raw:
+        row["openalgo_status"] = "verified" if row["verified"] else "unverified"
+        row["verified"] = False
     return row, []
 
 
@@ -481,7 +495,11 @@ def _filter_segment(rows: list[dict], segment: str | None) -> list[dict]:
 
 
 def compile_rows(rows: list[dict]) -> dict:
-    """Reference-module records. ``user`` marks a settings row so status follows its flag."""
+    """Reference-module records.
+
+    ``user`` marks a Settings row. ``verified`` is QuantDesk's own checkbox.
+    ``openalgo_status`` is OpenAlgo's flag and is not copied into ``verified``.
+    """
     lots, expiries, strikes = [], [], []
     for row in rows:
         common = {
@@ -491,7 +509,7 @@ def compile_rows(rows: list[dict]) -> dict:
             "valid_from": date.fromisoformat(row["effective_from"]),
             "valid_to": _parse_bound(row.get("effective_to") or ""),
             "source": row.get("source") or "",
-            "openalgo_status": "verified" if row.get("verified") else "unverified",
+            "openalgo_status": _openalgo_status_text(row.get("openalgo_status")) or "unverified",
             "note": row.get("notes") or "",
             "verified": bool(row.get("verified")),
             "user": True,

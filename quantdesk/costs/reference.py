@@ -509,19 +509,33 @@ def _verification(table: str, symbol: str, on: date, value, series: str) -> str:
 
 
 def _describe(table: str, row: dict, on: date, series: str) -> dict:
+    checked = _verification(table, row["symbol"], on, row["value"], series)
     if row.get("user"):
-        verified = bool(row.get("verified"))
+        # Date-specific circular text stays QuantDesk's status. The Settings
+        # checkbox is a separate attestation. OpenAlgo's flag is not either one.
+        user_marked = bool(row.get("verified"))
+        openalgo = row.get("openalgo_status") or "unverified"
+        if openalgo not in {"verified", "unverified"}:
+            openalgo = "unverified"
+        if checked:
+            status = "verified"
+            checked_against = checked
+        elif user_marked:
+            status = "verified"
+            checked_against = "Marked verified in Settings."
+        else:
+            status = "unverified"
+            checked_against = ""
         return {
             "value": row["value"],
             "source": row.get("source") or "",
-            "status": "verified" if verified else "unverified",
-            "openalgo_status": row.get("openalgo_status") or ("verified" if verified else "unverified"),
-            "checked_against": "",
+            "status": status,
+            "openalgo_status": openalgo,
+            "checked_against": checked_against,
             "note": row.get("note") or "",
             "symbol": row["symbol"],
             "exchange": row.get("exchange") or "",
         }
-    checked = _verification(table, row["symbol"], on, row["value"], series)
     return {
         "value": row["value"],
         "source": row["source"],

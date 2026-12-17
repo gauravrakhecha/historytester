@@ -4,10 +4,10 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "quantdesk"
-version = "9.0.0"
+version = "10.0.0"
 description = "Unified Indian market data downloader, no-code strategy builder, and backtesting engine"
 readme = "README.md"
-license = "AGPL-3.0-or-later"
+license = {text = "AGPL-3.0-or-later"}
 requires-python = ">=3.11"
 classifiers = [
     "License :: OSI Approved :: GNU Affero General Public License v3 or later (AGPLv3+)",
@@ -48,3 +48,12 @@ quantdesk-live = "quantdesk.live.signal_runner:main"
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["quantdesk*"]
+
+[tool.setuptools.package-data]
+quantdesk = [
+    "data/*.csv",
+    "viz/assets/openalgo-charts/LICENSE",
+    "viz/assets/openalgo-charts/NOTICE",
+    "viz/assets/openalgo-charts/package.json",
+    "viz/assets/openalgo-charts/dist/*",
+]

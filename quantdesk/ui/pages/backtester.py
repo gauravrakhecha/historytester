@@ -34,6 +34,14 @@ from quantdesk.backtest.options_premium import (
 from quantdesk.data.option_premiums import PremiumStore, UpstoxExpiredSource, sync_premiums
 from quantdesk.backtest.optimizer import PSR_OBJECTIVE
 from quantdesk.costs.trading_rules import (
+    OPTIMIZER_TRIALS_MAX,
+    OPTIMIZER_TRIALS_MIN,
+    WFO_OOS_MAX,
+    WFO_OOS_MIN,
+    WFO_WINDOWS_MAX,
+    WFO_WINDOWS_MIN,
+    clip_float,
+    clip_int,
     optimizer_trials,
     quality_block_threshold,
     quality_warn_threshold,
@@ -427,9 +435,23 @@ def _render_walk_forward(selected_file, code, opt_kwargs, maximize_key, opt_mode
         st.info("Tick at least one parameter to optimize (above) to enable walk-forward.")
         return
     w1, w2, w3 = st.columns(3)
-    n_windows = w1.number_input("Windows", 2, 12, int(wfo_windows()), key="wf_windows")
-    oos_default = min(0.6, max(0.2, round(float(wfo_oos_fraction()) / 0.05) * 0.05))
-    oos_frac = w2.slider("OOS fraction (total)", 0.2, 0.6, oos_default, step=0.05, key="wf_oos")
+    n_windows = w1.number_input(
+        "Windows",
+        min_value=WFO_WINDOWS_MIN,
+        max_value=WFO_WINDOWS_MAX,
+        value=clip_int(wfo_windows(), WFO_WINDOWS_MIN, WFO_WINDOWS_MAX),
+        step=1,
+        key="wf_windows",
+    )
+    oos_frac = w2.number_input(
+        "OOS fraction (total)",
+        min_value=WFO_OOS_MIN,
+        max_value=WFO_OOS_MAX,
+        value=clip_float(wfo_oos_fraction(), WFO_OOS_MIN, WFO_OOS_MAX),
+        step=0.01,
+        format="%.2f",
+        key="wf_oos",
+    )
     anchored = w3.selectbox("Window type", ["Anchored", "Rolling"], key="wf_anchor") == "Anchored"
     if options_mode:
         st.caption(
@@ -806,7 +828,11 @@ def _render_single(ctx, history):
         if opt_mode.startswith("Optuna"):
             st.caption("Optuna uses ML to find profitable parameters in a fraction of the time.")
             n_trials = st.number_input(
-                "Number of AI Trials (Guesses)", min_value=10, value=int(optimizer_trials()), max_value=1000,
+                "Number of AI Trials (Guesses)",
+                min_value=OPTIMIZER_TRIALS_MIN,
+                max_value=OPTIMIZER_TRIALS_MAX,
+                value=clip_int(optimizer_trials(), OPTIMIZER_TRIALS_MIN, OPTIMIZER_TRIALS_MAX),
+                step=1,
             )
 
         optimizable = _build_optimizable()

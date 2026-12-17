@@ -9,7 +9,7 @@ import os
 import pandas as pd
 import streamlit as st
 
-from quantdesk.brokers.openalgo import normalize_host_url, search_openalgo_symbols
+from quantdesk.brokers.openalgo import connection_mode_label, normalize_host_url, search_openalgo_symbols
 from quantdesk.core import settings_repo
 from quantdesk.data.catalog import build_catalog_df, dataset_choice_label, export_catalog_zip, top_up_entry
 from quantdesk.data.master_list import get_unified_master_list
@@ -217,10 +217,11 @@ def _render_openalgo_tab(ctx) -> None:
     lat = status.get("latency_ms")
     k2.metric("Ping Latency", f"{lat:.1f} ms" if isinstance(lat, (int, float)) else "—")
     k3.metric("Connected Broker", status.get("broker") or "—")
-    if status.get("ping_ok"):
-        mode_lbl = "Paper" if status.get("analyzer_active") else "Live"
-    else:
-        mode_lbl = status.get("mode") or "Unknown"
+    mode_lbl = connection_mode_label(
+        status,
+        reachable=bool(status.get("reachable")),
+        ping_ok=bool(status.get("ping_ok")),
+    )
     k4.metric("Paper / Live", mode_lbl)
     sidecar_lbl = (
         "Running"

@@ -1,5 +1,26 @@
 # Changelog
 
+## v10 — Settings-first charges, options premiums, robustness, and one OpenAlgo adapter (candidate, 2026-12-17)
+
+Package version **10.0.0** (`pyproject.toml`, `quantdesk/__init__.py`, launcher banners). GitHub-release text: [docs/RELEASE_NOTES_v10.md](docs/RELEASE_NOTES_v10.md). How to use it: [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md). This changelog entry does not create the git tag.
+
+- **Version 10.0.0.** Backtester widgets match Settings bounds for Optuna trials (1–5000), walk-forward windows (2–24), and the out-of-sample fraction (0.05–0.9).
+- **Verification fields stay separate.** Saving the instrument grid keeps OpenAlgo's flag in `openalgo_status`. QuantDesk `status` remains the date-specific circular check unless the **QuantDesk verified** checkbox is set.
+- **Analyzer labels.** A failed probe is Unknown, a failed ping is Error, and an unreachable host is Unreachable. Live is shown only for an explicit live analyzer read. Paper orders still require analyzer mode.
+- **Local paths.** The app reads `.env` from the repository only. The default data directory is `QUANTDESK_DATA_DIR` or `<repo>/data`.
+- **Pandas 4 and wheels.** Data-frame updates no longer use `inplace=True`. Package data includes the NSE holiday file and the vendored chart bundle.
+
+- **Settings-owned charges.** Dated India statutory schedules and Zerodha/Upstox presets are edited, imported, and exported from Settings. Segments are Equity Intraday, Equity Delivery, Futures, Options, BSE Futures, and BSE Options.
+- **BSE SENSEX and BANKEX.** `BSE Futures` and `BSE Options` rows. From 1 Oct 2024 the seeded BSE index-option exchange charge is ₹3,250 per crore (BSE notice 20240927-37). NSE Futures and Options rows are unchanged. A separate `bse_option_schedules` overlay holds earlier BSE exchange slabs. Those overlay figures come from OpenAlgo Python SDK 2.4.1 and are **unverified** in this repository.
+- **Instrument reference.** Dated lot size, expiry weekday, and strike step for NIFTY, BANKNIFTY, FINNIFTY, SENSEX, and BANKEX, editable as instrument rows (add another underlying without a code change). QuantDesk `status` is `verified` only for lookups whose circular this project read. OpenAlgo's status is stored separately and is often `verified` when QuantDesk's is not.
+- **Trading rules in Settings.** Session clocks, square-off, option defaults, optimizer and walk-forward defaults, quality and ML gates, paper/live limits, extra holidays, premium folder, and robustness thresholds. JSON export strips API keys, tokens, passwords, and broker host URLs.
+- **Execute on options.** Signals stay on the index or futures. Fills use expired option premiums, dated lots, and India charges including BSE. Walk-forward reuses the Backtester's anchored and rolling windows. The purge is the longer of the time stop and the square-off clock.
+- **Robustness panel.** Every grid and Optuna run records CSCV probability of backtest overfitting, deflated Sharpe, profit without the top 1/3/5 trades, slippage stress at 0, 1, and 2 points per side, in-sample versus out-of-sample on the grid, and a parameter-plateau score. Pass/fail uses the Settings thresholds.
+- **One OpenAlgo adapter.** In-process REST calls go through `OpenAlgoAdapter` (OpenAlgo 2.0.4.2, `/api/v1`). Account-wide `/api/v1/closeposition` is refused. Analyzer paper never toggles the account into live. Live Monitor defaults to paper. Live orders need an explicit confirmation. One strategy definition drives backtest, paper, and live. The paper report compares slippage, latency, and missed signals.
+- **Download continuity.** Failed chunks stay visible, top-up keeps corporate actions, holidays, and DP consistent with the original download, and a 2-day lookback guard refreshes the recent tail. That guard is the default of `compute_incremental_range`. The Data Hub button does not expose it.
+
+Audit of this tree on 2026-12-17 (Python 3.12.3, pandas 3.1.2): `python -m pytest tests/` reported **257 passed, 67 skipped, 0 failed**. All 67 skips are a missing local sample CSV (`QUANTDESK_TEST_CSV`). `python tests/verify_app.py` rendered all 16 pages. The scripted Run Backtest click did not run because no download was logged.
+
 ## v9.0 — No-Code Builder v2, OpenAlgo Charts Terminal, Unified Data Hub & Live Bridge (2026-11-26)
 
 Major architectural release transforming QuantDesk into a complete offline-capable prop-desk research & OpenAlgo execution workstation:

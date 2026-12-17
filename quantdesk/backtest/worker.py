@@ -43,7 +43,7 @@ def run_worker(args):
         if "Timestamp" in df.columns:
             from quantdesk.data.loader import normalize_timestamps
             df["Timestamp"] = normalize_timestamps(df["Timestamp"])  # one tz convention
-            df.set_index("Timestamp", inplace=True)
+            df = df.set_index("Timestamp")
         elif df.index.name == "Timestamp" or isinstance(df.index, pd.DatetimeIndex):
             from quantdesk.data.loader import normalize_timestamps
             df.index = normalize_timestamps(pd.Series(df.index))

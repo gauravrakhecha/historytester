@@ -121,7 +121,9 @@ def render_instrument_rules() -> None:
         "One row per underlying, exchange and segment. Add a row when a lot, expiry weekday "
         "or strike step changes, or to introduce a symbol such as MIDCPNIFTY. "
         "Blank cells mean this row does not set that field. Expiry-from and expiry-to "
-        "are the contract window a lot applies to. Futures and options can differ."
+        "are the contract window a lot applies to. Futures and options can differ. "
+        "OpenAlgo status is that project's flag and stays separate. QuantDesk verified "
+        "is your own mark. Neither one replaces the date-specific circular check."
     )
     if "qd_instr_cfg" not in st.session_state:
         st.session_state["qd_instr_cfg"] = instruments.load_instrument_rules()
@@ -155,7 +157,8 @@ def render_instrument_rules() -> None:
             "charge_segment": st.column_config.SelectboxColumn(
                 "Charge segment", options=[""] + list(india.SEGMENTS) + ["SENSEX", "BANKEX", "SENSEX Futures", "BANKEX Futures"],
             ),
-            "verified": st.column_config.CheckboxColumn("Verified"),
+            "verified": st.column_config.CheckboxColumn("QuantDesk verified"),
+            "openalgo_status": st.column_config.TextColumn("OpenAlgo status", disabled=True),
         },
     )
     a1, a2, a3 = st.columns(3)
@@ -176,6 +179,7 @@ def render_instrument_rules() -> None:
             "square_off": "15:15",
             "charge_segment": "Options",
             "verified": False,
+            "openalgo_status": "unverified",
             "notes": "Added in Settings",
         })
         rows.append(fresh)

@@ -25,7 +25,7 @@ Engines read the settings layer:
 - Paper and live: `trading_rules.live_risk_defaults`, which `LiveRiskConfig` and `signal_runner` use when a limit is not passed on the command line. Orders still go through the existing OpenAlgo adapter.
 - Robustness: `trading_rules.robustness_thresholds`. The panel passes or fails min OOS retention, max drawdown, min trades, min Sharpe, and plateau score against those saved values.
 
-A saved instrument table replaces the embedded seed for lookups. Until you save one, `reference_source` status stays the date-specific check in `reference.py`. After you save, that status is the verified flag on the row.
+A saved instrument table replaces the embedded seed for lot, expiry, strike, and square-off lookups. QuantDesk `status` stays the date-specific circular check in `reference.py`. The Settings checkbox **QuantDesk verified** is a separate attestation. **OpenAlgo status** is stored on the row and is not copied into QuantDesk `status`.
 
 ## Left in code, and why
 
