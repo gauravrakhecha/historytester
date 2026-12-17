@@ -28,6 +28,14 @@ _ROBUSTNESS = {
     "plateau_score": "0.6",
 }
 
+# Inclusive ranges accepted by Settings. The Backtester widgets use the same bounds.
+OPTIMIZER_TRIALS_MIN = 1
+OPTIMIZER_TRIALS_MAX = 5000
+WFO_WINDOWS_MIN = 2
+WFO_WINDOWS_MAX = 24
+WFO_OOS_MIN = 0.05
+WFO_OOS_MAX = 0.9
+
 
 def _config_defaults() -> dict:
     """Seed from ``quantdesk.config`` so an env override still wins until the user saves."""
@@ -112,10 +120,10 @@ def validate_trading_rules(cfg) -> list[str]:
         ("options_max_positions", 1.0, 100.0),
         ("options_max_strike_steps", 0.0, 20.0),
         ("options_time_bars", 0.0, 375.0),
-        ("optimizer_n_trials", 1.0, 5000.0),
+        ("optimizer_n_trials", float(OPTIMIZER_TRIALS_MIN), float(OPTIMIZER_TRIALS_MAX)),
         ("wfo_n_trials", 1.0, 5000.0),
-        ("wfo_n_windows", 2.0, 24.0),
-        ("wfo_oos_frac", 0.05, 0.9),
+        ("wfo_n_windows", float(WFO_WINDOWS_MIN), float(WFO_WINDOWS_MAX)),
+        ("wfo_oos_frac", WFO_OOS_MIN, WFO_OOS_MAX),
         ("kelly_min_trades", 1.0, 10000.0),
         ("equity_deploy_fraction", 0.01, 1.0),
         ("quality_warn", 0.0, 100.0),
@@ -313,6 +321,18 @@ def option_defaults() -> dict:
         "max_strike_steps": _int_field("options_max_strike_steps", 3),
         "premium_data_dir": str(rules.get("premium_data_dir") or ""),
     }
+
+
+def clip_int(value, lo: int, hi: int) -> int:
+    """Return ``value`` inside ``[lo, hi]``. A saved Settings number in range is unchanged."""
+    number = int(value)
+    return min(hi, max(lo, number))
+
+
+def clip_float(value, lo: float, hi: float) -> float:
+    """Return ``value`` inside ``[lo, hi]``. A saved Settings number in range is unchanged."""
+    number = float(value)
+    return min(hi, max(lo, number))
 
 
 def optimizer_trials() -> int:

@@ -232,8 +232,8 @@ async def download_long_range_async(
     if "Timestamp" in final_df.columns:
         final_df["Timestamp"] = normalize_timestamps(final_df["Timestamp"])
         final_df = final_df.dropna(subset=["Timestamp"])
-    final_df.drop_duplicates(subset=["Timestamp"], keep="last", inplace=True)
-    final_df.sort_values("Timestamp", inplace=True)
+    final_df = final_df.drop_duplicates(subset=["Timestamp"], keep="last")
+    final_df = final_df.sort_values("Timestamp")
 
     if apply_corp_actions and broker == "Upstox":
         async with aiohttp.ClientSession(timeout=timeout) as ca_session:

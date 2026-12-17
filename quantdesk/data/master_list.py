@@ -183,7 +183,7 @@ def _load_upstox_master() -> pd.DataFrame:
     if master_frames:
         df = pd.concat(master_frames, ignore_index=True)
         if "trading_symbol" in df.columns:
-            df.rename(columns={"trading_symbol": "tradingsymbol"}, inplace=True)
+            df = df.rename(columns={"trading_symbol": "tradingsymbol"})
         df["label"] = df["tradingsymbol"] + " (" + df.get("name", "") + ")"
         df["asset_class"] = _upstox_classes_vec(df)  # vectorised (was apply, axis=1)
         _disk_save("Upstox", df)
@@ -261,7 +261,7 @@ def get_unified_master_list(broker: str) -> pd.DataFrame:
                 "https://api.kite.trade/instruments", headers=_HEADERS, timeout=5
             )
             df = pd.read_csv(io.BytesIO(resp.content))
-            df.rename(columns={"instrument_token": "instrument_key"}, inplace=True)
+            df = df.rename(columns={"instrument_token": "instrument_key"})
             df["label"] = df["tradingsymbol"] + " (" + df["name"].fillna(df["tradingsymbol"]) + ")"
             df["asset_class"] = df.apply(get_zerodha_class, axis=1)
             _disk_save(broker, df)
@@ -277,7 +277,7 @@ def get_unified_master_list(broker: str) -> pd.DataFrame:
                 timeout=5,
             )
             df = pd.read_csv(io.BytesIO(resp.content), low_memory=False)
-            df.rename(
+            df = df.rename(
                 columns={
                     "SEM_SMST_SECURITY_ID": "instrument_key",
                     "SEM_CUSTOM_SYMBOL": "tradingsymbol",
@@ -285,7 +285,6 @@ def get_unified_master_list(broker: str) -> pd.DataFrame:
                     "SEM_INSTRUMENT_NAME": "instrument_type",
                     "SEM_ENGLISH_NAME": "name",
                 },
-                inplace=True,
             )
             df["dhan_exchange_segment"] = df.apply(
                 lambda r: get_dhan_exchange_segment(r["exchange"], r["instrument_type"]), axis=1

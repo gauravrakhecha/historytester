@@ -2,7 +2,13 @@
 
 ## v10 — Settings-first charges, options premiums, robustness, and one OpenAlgo adapter (candidate, 2026-12-17)
 
-Documentation for the code on `main` after tag `v9.0`. The package version in `pyproject.toml` and `quantdesk/__init__.py` is still **9.0.0**. Do not tag a GitHub release named v10 until that string, the Windows launcher banners, and `tests/test_live_bridge.py` are updated. GitHub-release text: [docs/RELEASE_NOTES_v10.md](docs/RELEASE_NOTES_v10.md). How to use it: [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md).
+Package version **10.0.0** (`pyproject.toml`, `quantdesk/__init__.py`, launcher banners). GitHub-release text: [docs/RELEASE_NOTES_v10.md](docs/RELEASE_NOTES_v10.md). How to use it: [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md). This changelog entry does not create the git tag.
+
+- **Version 10.0.0.** Backtester widgets match Settings bounds for Optuna trials (1–5000), walk-forward windows (2–24), and the out-of-sample fraction (0.05–0.9).
+- **Verification fields stay separate.** Saving the instrument grid keeps OpenAlgo's flag in `openalgo_status`. QuantDesk `status` remains the date-specific circular check unless the **QuantDesk verified** checkbox is set.
+- **Analyzer labels.** A failed probe is Unknown, a failed ping is Error, and an unreachable host is Unreachable. Live is shown only for an explicit live analyzer read. Paper orders still require analyzer mode.
+- **Local paths.** The app reads `.env` from the repository only. The default data directory is `QUANTDESK_DATA_DIR` or `<repo>/data`.
+- **Pandas 4 and wheels.** Data-frame updates no longer use `inplace=True`. Package data includes the NSE holiday file and the vendored chart bundle.
 
 - **Settings-owned charges.** Dated India statutory schedules and Zerodha/Upstox presets are edited, imported, and exported from Settings. Segments are Equity Intraday, Equity Delivery, Futures, Options, BSE Futures, and BSE Options.
 - **BSE SENSEX and BANKEX.** `BSE Futures` and `BSE Options` rows. From 1 Oct 2024 the seeded BSE index-option exchange charge is ₹3,250 per crore (BSE notice 20240927-37). NSE Futures and Options rows are unchanged. A separate `bse_option_schedules` overlay holds earlier BSE exchange slabs. Those overlay figures come from OpenAlgo Python SDK 2.4.1 and are **unverified** in this repository.

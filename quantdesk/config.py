@@ -3,12 +3,11 @@ quantdesk.config — single source of truth for environment, paths and constants
 
 The original ``upstox_app.py`` scattered these across the module top-level:
 - ``DB_FILE`` from ``os.getenv`` (default ``trading_data.db``)
-- ``default_parquet_dir`` from the settings table (default ``C:/TradingData``)
+- ``default_parquet_dir`` from the settings table
 - ``NIFTY_50_LIST`` / ``BANK_NIFTY_LIST`` index presets
 
-Here they are centralised and made path-safe (``pathlib``). The modular app is
-self-contained inside the ``modular history`` folder and uses its OWN database so it
-never clobbers the original ``upstox_data.db``.
+Here they are centralised and made path-safe (``pathlib``). The app uses its own
+database under the repository root.
 """
 from __future__ import annotations
 
@@ -18,14 +17,10 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 # --- ROOTS ------------------------------------------------------------------
-# .../modular history/quantdesk/config.py  ->  ROOT = .../modular history
 ROOT_DIR: Path = Path(__file__).resolve().parent.parent
-# .../historydownloader (parent of "modular history") — where the original .env lives
-LEGACY_DIR: Path = ROOT_DIR.parent
 
-# Load env: legacy .env first (holds the broker API keys), then a local override.
-load_dotenv(LEGACY_DIR / ".env")
-load_dotenv(ROOT_DIR / ".env", override=True)
+# Load only this repository's .env. A parent directory's .env is not read.
+load_dotenv(ROOT_DIR / ".env")
 
 # --- DATABASE ---------------------------------------------------------------
 # Own DB inside the modular folder by default (never touches upstox_data.db),
@@ -33,16 +28,9 @@ load_dotenv(ROOT_DIR / ".env", override=True)
 DB_FILE: str = os.getenv("MODULAR_DB_FILE", str(ROOT_DIR / "quantdesk_data.db"))
 
 # --- DEFAULT DATA / OUTPUT PATHS -------------------------------------------
-# Prefer QUANTDESK_DATA_DIR when set; otherwise use the legacy shared data folder
-# only if it exists on this machine, falling back to ROOT_DIR / "data".
-_LEGACY_DATA_DIR: Path = Path(r"D:\simpleton\historydownloader\data")
+# Prefer QUANTDESK_DATA_DIR when set; otherwise keep data inside this repository.
 _env_data_dir = os.getenv("QUANTDESK_DATA_DIR")
-if _env_data_dir:
-    DEFAULT_DATA_DIR: str = _env_data_dir
-elif _LEGACY_DATA_DIR.is_dir():
-    DEFAULT_DATA_DIR = str(_LEGACY_DATA_DIR)
-else:
-    DEFAULT_DATA_DIR = str(ROOT_DIR / "data")
+DEFAULT_DATA_DIR: str = _env_data_dir if _env_data_dir else str(ROOT_DIR / "data")
 STRATEGIES_DIR: Path = ROOT_DIR / "strategies"
 INDICATOR_PRESETS_DIR: Path = ROOT_DIR / "indicator_presets"
 PLOTS_DIR: Path = ROOT_DIR / "plots"

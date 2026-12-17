@@ -11,10 +11,10 @@ QuantDesk owns research, data, backtesting, optimization, and the Streamlit UI. 
 | What | Value in this tree |
 |---|---|
 | Docs target | v10 (this README, the walkthrough, and the release notes) |
-| Last git tag | `v9.0` |
-| Installed package | **`9.0.0`** in [`pyproject.toml`](pyproject.toml) and [`quantdesk/__init__.py`](quantdesk/__init__.py) |
+| Last git tag | `v9.0` (this branch does not create the v10 tag) |
+| Installed package | **`10.0.0`** in [`pyproject.toml`](pyproject.toml) and [`quantdesk/__init__.py`](quantdesk/__init__.py) |
 
-`tests/test_live_bridge.py` asserts `__version__ == "9.0.0"`. Launcher banners in `install.bat`, `run.bat`, and `run_with_openalgo.bat` still print v9.0. Tagging a GitHub release named v10 should wait until those strings are bumped. This documentation describes the code on `main` after tag `v9.0`. It does not change the package version.
+`tests/test_live_bridge.py` asserts `__version__ == "10.0.0"`. `install.bat`, `run.bat`, and `run_with_openalgo.bat` print v10.0. A git tag and a GitHub Release are still a separate step.
 
 ## What changed since v9.0
 
@@ -121,7 +121,7 @@ python -m quantdesk.live.signal_runner --help
 
 The CLI default mode is `alert_only`. It does not send orders until you pass `--mode sandbox` or `--mode live` (live also needs `--live-confirmed`).
 
-Put Upstox and OpenAlgo credentials in a gitignored `.env` at the repository root, or type them in the sidebar. Never commit `.env`. `quantdesk/config.py` also loads `../.env` (the parent of the repo) before the local file. On a shared parent directory that can import unrelated variables. Prefer a `.env` inside this repository.
+Put Upstox and OpenAlgo credentials in a gitignored `.env` at the repository root, or type them in the sidebar. Never commit `.env`. `quantdesk/config.py` loads that file only. It does not read a parent directory's `.env`. The default Parquet folder is `QUANTDESK_DATA_DIR` when set, otherwise `<repo>/data`.
 
 ## Settings without code changes
 
@@ -140,7 +140,9 @@ Settings is the place to change research defaults. Empty stored JSON means the b
 
 What stays in code, on purpose, is listed in [docs/trading-rules-settings.md](docs/trading-rules-settings.md): the charge formula (what GST is applied to), the embedded seed tables, the published NSE holiday file (Settings can add holidays, not delete published ones), ATM rounding, and the rule that a weekday expiry is not moved when that day is a holiday.
 
-Two Settings ranges are wider than the Backtester widgets that read them. See [Known limits](docs/WALKTHROUGH.md#known-limitations) in the walkthrough.
+The Backtester widgets use the same bounds Settings validates: Optuna trials 1–5000, walk-forward windows 2–24, and an out-of-sample fraction 0.05–0.9. A saved value inside those bounds renders on the page.
+
+The instrument grid keeps two verification fields. **OpenAlgo status** is the flag from the OpenAlgo tables. **QuantDesk verified** is a checkbox you set. Saving the grid does not copy the OpenAlgo flag into QuantDesk's date-specific circular check.
 
 ## Indian charges and derivatives
 
@@ -179,6 +181,8 @@ The OpenAlgo execution adapter is `OpenAlgoAdapter` in `quantdesk/execution/open
 - The standalone script exporter reads `OPENALGO_API_KEY` from the environment. It does not embed the key.
 - The same `build_strategy_code` strategy is used for backtest, paper, and live (`quantdesk/strategy/shared.py`). **Compare paper fills with backtest** reports slippage, latency, and missed signals.
 
+A failed analyzer probe is labeled **Unknown**, a failed ping **Error**, and an unreachable host **Unreachable**. **Live** is shown only when the analyzer read explicitly reports live mode. Paper orders still require analyzer mode to be confirmed.
+
 Do not point this app at a live broker account until you have read the [safety checklist](docs/WALKTHROUGH.md#live-safety-checklist).
 
 ## Tests
@@ -199,7 +203,7 @@ Some chart tests set `NUMBA_CACHE_DIR` because a dependency may write a Numba ca
 
 ```
 app_main.py                 Streamlit shell
-pyproject.toml              package metadata 9.0.0, optional [openalgo], quantdesk-live
+pyproject.toml              package metadata 10.0.0, package data, optional [openalgo], quantdesk-live
 quantdesk/config.py         paths and defaults
 quantdesk/core/             db, settings, logging, settings import/export
 quantdesk/costs/            India charges, reference tables, instrument rows, trading rules

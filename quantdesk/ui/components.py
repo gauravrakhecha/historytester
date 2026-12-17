@@ -256,7 +256,8 @@ def render_auth_sidebar() -> tuple[str, dict, bool]:
             oa_info = st.session_state.get("openalgo_ping_info") or {}
             if oa_info:
                 oa_broker = oa_info.get("broker") or "Unknown"
-                oa_mode = "Paper" if oa_info.get("analyzer_active") else "Live"
+                from quantdesk.brokers.openalgo import connection_mode_label
+                oa_mode = connection_mode_label(oa_info, reachable=True, ping_ok=True)
                 lat = oa_info.get("latency_ms")
                 lat_txt = f" • {lat:.0f} ms" if isinstance(lat, (int, float)) else ""
                 st.sidebar.caption(f"Connected Broker: **{oa_broker}** | Mode: **{oa_mode}**{lat_txt}")
@@ -272,7 +273,7 @@ def render_auth_sidebar() -> tuple[str, dict, bool]:
         url_code = st.query_params.get("code", "")
 
         if not os.getenv("UPSTOX_API_KEY") or not default_secret:
-            st.sidebar.caption("ℹ️ No `.env` keys loaded in `d:\\historytester`. Enter your Upstox keys below (or copy `.env` here).")
+            st.sidebar.caption("No .env keys loaded from this repository. Enter your Upstox keys below.")
 
         api_key = st.sidebar.text_input("Upstox API Key", value=default_key, type="password", key="upstox_api_key_input")
         api_secret = st.sidebar.text_input("Upstox API Secret", value=default_secret, type="password", key="upstox_api_secret_input")
@@ -295,7 +296,7 @@ def render_auth_sidebar() -> tuple[str, dict, bool]:
 
         c_login, c_env = st.sidebar.columns(2)
         login_clicked = c_login.button("Login (Upstox)", width="stretch")
-        save_env_clicked = c_env.button("Save to .env", key="upstox_save_env_btn", width="stretch", help="Save Upstox API Key, Secret & Redirect URI into gitignored d:\\historytester\\.env")
+        save_env_clicked = c_env.button("Save to .env", key="upstox_save_env_btn", width="stretch", help="Save Upstox API Key, Secret and Redirect URI into the gitignored .env in this repository.")
 
         if save_env_clicked:
             try:
@@ -368,7 +369,8 @@ def render_auth_sidebar() -> tuple[str, dict, bool]:
                     except Exception:
                         pass
                 oa_broker = info.get("broker") or "Unknown"
-                oa_mode = "Paper" if info.get("analyzer_active") else "Live"
+                from quantdesk.brokers.openalgo import connection_mode_label
+                oa_mode = connection_mode_label(info, reachable=True, ping_ok=True)
                 st.sidebar.success(f"OpenAlgo Connected ({oa_broker} • {oa_mode})")
                 st.rerun()
             else:

@@ -1,8 +1,6 @@
 # QuantDesk v10 release notes
 
-Candidate notes for a GitHub release of the `main` branch after tag `v9.0`. They describe code that is in the tree. They are not a tag and not a published GitHub Release.
-
-**Do not tag v10 yet.** `pyproject.toml` and `quantdesk/__init__.py` still say `9.0.0`. `tests/test_live_bridge.py` asserts that string. `install.bat`, `run.bat`, and `run_with_openalgo.bat` still print v9.0. Bump those, then tag.
+Notes for package **10.0.0** on the branch after tag `v9.0`. They describe the code. They are not themselves a git tag or a published GitHub Release.
 
 User guide: [WALKTHROUGH.md](WALKTHROUGH.md). Full history: [../CHANGELOG.md](../CHANGELOG.md).
 
@@ -42,21 +40,26 @@ v10 makes Indian charges, derivative reference data, and research limits editabl
 - Extra holidays are added on top of `quantdesk/data/nse_holidays.csv`. They do not delete a published holiday.
 - Python requirement remains `>=3.11`. Dependencies are unchanged in name from v9.0 (`requirements.txt` matches `pyproject.toml`). Flask stays an optional extra.
 
-## Known notes from the 2026-12-17 audit
+## Fixes in 10.0.0
 
-- Tests: **257 passed, 67 skipped, 0 failed** on Python 3.12.3. Skips need `QUANTDESK_TEST_CSV`. The default path is a local Windows file, not a file in git.
-- All 16 Streamlit pages rendered under default settings with no broker login. Broker pages showed the authentication gate. Run Backtest is absent until a download exists and a strategy is compiled.
+- Package version is `10.0.0` in `pyproject.toml`, `quantdesk/__init__.py`, `tests/test_live_bridge.py`, and the Windows launcher banners.
+- Backtester Optuna trials, walk-forward windows, and the out-of-sample fraction use the Settings bounds (1–5000, 2–24, and 0.05–0.9).
+- Saving the instrument grid keeps OpenAlgo's flag in `openalgo_status`. QuantDesk `status` stays the date-specific circular check unless you check **QuantDesk verified**.
+- Sidebar and Data Hub label a failed analyzer probe **Unknown**, a failed ping **Error**, and an unreachable host **Unreachable**. **Live** requires an explicit live analyzer read. Paper placement still re-checks analyzer mode.
+- `quantdesk/config.py` loads only the repository `.env`. The default data directory is `QUANTDESK_DATA_DIR` or `<repo>/data`. The Upstox sidebar no longer names a personal Windows path.
+- Data-frame updates in the downloader, master list, loader, and batch worker no longer pass `inplace=True`.
+- `pyproject.toml` declares package data so a wheel includes `quantdesk/data/nse_holidays.csv` and the vendored `openalgo-charts` bundle. The license field is `{text = "AGPL-3.0-or-later"}` so the declared setuptools release can build that wheel.
+
+## Known notes
+
 - The BSE overlay and most reference rows were not re-read against the original circulars. `reference_source(...)["status"]` is the QuantDesk check. `openalgo_status` is the other project's flag.
 - Dates before 2020-07-01 are outside the BSE overlay, so SENSEX and BANKEX options use the statutory schedule's ₹3,250 per crore rate.
 - A weekday expiry is not shifted when that weekday is a trading holiday.
-- Data Hub top-up always rewinds 2 days. There is no Settings field for that guard.
-- Settings allows optimizer trials 1–5000, walk-forward windows 2–24, and an out-of-sample fraction 0.05–0.9. The Backtester widgets are narrower (Optuna trials 10–1000, windows 2–12, out-of-sample slider 0.2–0.6). Defaults (50, 4, 0.4) sit inside both. A saved value outside the widget can fail when that control is drawn.
-- If the analyzer probe fails, the sidebar and Data Hub can show **Live** because they treat `analyzer_active == false` as live. Paper orders are still blocked unless analyzer mode is confirmed.
+- The charge formula, plateau tolerance (10%), slippage-stress points (0, 1, 2), and the ex-top trade counts (1, 3, 5) are code, not Settings fields.
+- Top-up lookback is fixed at 2 days in the Data Hub call.
 - The options walk-forward result caption says "session flat at 15:15" even when Settings square-off is different. The purge uses the Settings clock.
-- `quantdesk/config.py` still falls back to `D:\simpleton\historydownloader\data` when that folder exists, and it loads `../.env`. The Upstox sidebar caption mentions `d:\historytester`.
-- Pandas 3.1 emits `Pandas4Warning` on in-place `DataFrame` updates in `quantdesk/brokers/downloader.py`, `quantdesk/data/master_list.py`, `quantdesk/data/loader.py`, and `quantdesk/backtest/worker.py`.
-- `pyproject.toml` does not declare package data and there is no `MANIFEST.in`. A wheel built for PyPI should be checked so `quantdesk/data/nse_holidays.csv` and the vendored chart bundle are included. Running from a git checkout includes them.
+- Data-backed tests skip unless `QUANTDESK_TEST_CSV` is set. The default is empty, so a clean clone skips them.
 
-## Not in this release
+## Not in this branch
 
-No version-string bump, no git tag, and no GitHub Release are part of the documentation pull request. No change was made to order routing.
+No git tag and no GitHub Release. No change was made to order routing.

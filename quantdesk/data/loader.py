@@ -4,7 +4,8 @@ quantdesk.data.loader — read cached OHLCV files (CSV / Parquet).
 The original read data inline in several pages, e.g.::
 
     df = pd.read_parquet(path) if path.endswith('.parquet') else pd.read_csv(path)
-    df['Timestamp'] = pd.to_datetime(df['Timestamp']); df.set_index('Timestamp', inplace=True)
+    df["Timestamp"] = pd.to_datetime(df["Timestamp"])
+    df = df.set_index("Timestamp")
 
 This centralises it and adds a small (path, mtime)-keyed in-process cache so the same file
 loaded repeatedly across pages / Optuna trials isn't re-parsed from disk every time. Callers
