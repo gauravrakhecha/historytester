@@ -1,279 +1,246 @@
-# QuantDesk v9.0 — Modular Indian Market Data, No-Code Research & OpenAlgo Execution Suite
+# QuantDesk v10
 
-**QuantDesk v9.0** is a modular, local-first quantitative research terminal, historical market-data manager, no-code strategy lab, and risk-guarded live execution bridge for Indian equities, indices, futures, options, commodities, and currencies.
+QuantDesk is a local Python research terminal for Indian equities, indices, futures, and options. It downloads and stores market data, builds strategies without writing strategy code, backtests them with dated NSE and BSE charges, and can send the same strategy to [OpenAlgo](https://github.com/marketcalls/openalgo) for analyzer (paper) or live execution.
 
-Originally refactored from a single-file script into a strictly layered `quantdesk` Python package + thin [app_main.py](app_main.py) shell, **v9.0** introduces:
-- **No-Code Strategy Builder v2** (Simple/Pro modes, custom indicator math blocks, AST-safe formula expressions, parenthesized rule groups, lookback timing, intraday entry time windows, 5 starter templates, live plain-English translator, sanity checks, and 1-click quick preview)
-- **Offline `openalgo-charts` v2.7.5 Interactive Engine** (zero CDN requests, `Asia/Kolkata` IST timezone, candlesticks, overlays, stacked sub-panels with guide lines)
-- **📊 Chart Backtester (Terminal)** (client-side Bar-by-Bar Replay + P&L HUD, synced Equity & Drawdown panes, Entry/Exit/SL/TP `PriceLine`s, clickable Trade Blotter, quick parameter overrides)
-- **📡 Data Hub & OpenAlgo Unified Gateway** (Native Upstox OAuth + OpenAlgo 38+ broker REST integration, Data Coverage Catalog, provisional-bar-safe Incremental Top-Up, bulk ZIP export, isolated OpenAlgo Web/Desktop detector)
-- **🚦 Live Monitor & Deploy Bridge** (OpenAlgo Funds/Positions/Orders/Tradebook telemetry, pre-trade Kill Switches, research-to-live parity signal runner with `Alert-Only → Sandbox → Live` progression, standalone OpenAlgo Python script exporter, and optional headless Flask Blueprint)
+QuantDesk owns research, data, backtesting, optimization, and the Streamlit UI. OpenAlgo owns broker login and order routing. QuantDesk does not import the OpenAlgo package. It talks to a local OpenAlgo server over HTTP `POST /api/v1`.
 
----
+**Start here:** [end-to-end walkthrough](docs/WALKTHROUGH.md) · [v10 release notes](docs/RELEASE_NOTES_v10.md) · [changelog](CHANGELOG.md)
 
-## Table of Contents
+## Version on this branch
 
-- [Architecture & Design Principles](#architecture--design-principles)
-- [All 16 Dashboard Pages](#all-16-dashboard-pages)
-- [Quick Start (Windows & Cross-Platform)](#quick-start-windows--cross-platform)
-- [Authentication Setup (Upstox & OpenAlgo)](#authentication-setup-upstox--openalgo)
-- [Core Workflows](#core-workflows)
-- [OpenAlgo Ecosystem Integration](#openalgo-ecosystem-integration)
-- [Headless API, CLI & Packaging (`v9.0.0`)](#headless-api-cli--packaging-v900)
-- [Repository Layout](#repository-layout)
-- [Testing & Verification](#testing--verification)
-- [Security & Trading Disclaimer](#security--trading-disclaimer)
+| What | Value in this tree |
+|---|---|
+| Docs target | v10 (this README, the walkthrough, and the release notes) |
+| Last git tag | `v9.0` |
+| Installed package | **`9.0.0`** in [`pyproject.toml`](pyproject.toml) and [`quantdesk/__init__.py`](quantdesk/__init__.py) |
 
----
+`tests/test_live_bridge.py` asserts `__version__ == "9.0.0"`. Launcher banners in `install.bat`, `run.bat`, and `run_with_openalgo.bat` still print v9.0. Tagging a GitHub release named v10 should wait until those strings are bumped. This documentation describes the code on `main` after tag `v9.0`. It does not change the package version.
 
-## Architecture & Design Principles
+## What changed since v9.0
+
+The v9.0 terminal (builder, charts, data hub, live bridge) is still here. Since tag `v9.0`, `main` adds:
+
+- Dated India charge schedules and broker presets edited in Settings, including **BSE Futures** and **BSE Options** for SENSEX and BANKEX.
+- An editable pre-1 Oct 2024 BSE option exchange overlay. Those rows are OpenAlgo's figures and are **unverified** in this repository until you edit them.
+- Dated lot size, expiry weekday, and strike step tables for NIFTY, BANKNIFTY, FINNIFTY, SENSEX, and BANKEX, plus a Settings instrument grid.
+- **Execute on options**: index or futures signals filled on expired option premiums, with options walk-forward on the same anchored and rolling windows.
+- A robustness panel on every grid and Optuna run, gated by Settings thresholds.
+- One strategy definition shared by backtest, analyzer paper, and live, with a paper-versus-backtest report (slippage, latency, missed signals).
+- One in-process OpenAlgo client, `OpenAlgoAdapter`, written against OpenAlgo **2.0.4.2**. Account-wide `POST /api/v1/closeposition` is refused.
+
+Details and the audit caveats are in [docs/RELEASE_NOTES_v10.md](docs/RELEASE_NOTES_v10.md) and [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md).
+
+## Architecture
 
 ```mermaid
 flowchart LR
-    subgraph ACQ["1. Data Acquisition & Hub"]
-        U["Upstox v2 OAuth / Options API"]
-        OA_D["OpenAlgo REST (/api/v1/history, /search)"]
-        CAT["Data Catalog & Safe Incremental Top-Up"]
+    subgraph acquire [Data]
+        U["Upstox OAuth and options API"]
+        OA["OpenAlgo REST /api/v1"]
     end
-
-    subgraph CORE["2. QuantDesk Research Core (Zero OpenAlgo Dependency)"]
-        ST["Parquet + SQLite (downloads_log, backtests, settings)"]
-        QG["NSE Calendar Quality Gate & Timestamp Normalizer"]
-        SB["Strategy Builder v2 (AST Sandbox + Safe Formulas)"]
-        BT["backtesting.py + Real India Charges + Optuna/WFO + Batch"]
-        VIZ["Vendored OpenAlgo Charts (v2.7.5) + Replay Terminal"]
+    subgraph research [QuantDesk]
+        ST["Parquet and SQLite"]
+        SB["Strategy builder"]
+        BT["Backtest, charges, optimizer, walk-forward"]
+        UI["Streamlit UI"]
     end
-
-    subgraph LIVE["3. Live Operations & OpenAlgo Execution"]
-        GUARD["Pre-Trade Risk Guard (Daily Loss, Max Pos, Cooldown)"]
-        RUN["Isolated Signal Runner (Alert-Only / Sandbox / Live)"]
-        EXP["Standalone Script Exporter & Optional Flask Blueprint"]
-        OAL["OpenAlgo Web / OpenAlgo Desktop (127.0.0.1:5000)"]
+    subgraph exec [OpenAlgo]
+        AD["OpenAlgoAdapter"]
+        PAPER["Analyzer paper"]
+        LIVE["Live, only after confirmation"]
     end
-
     U --> ST
-    OA_D --> ST
-    CAT <--> ST
-    ST --> QG --> SB --> BT --> VIZ
-    SB --> GUARD --> RUN --> OAL
-    BT --> EXP --> OAL
+    OA --> ST
+    ST --> SB --> BT --> UI
+    SB --> AD
+    AD --> PAPER
+    AD --> LIVE
 ```
 
-### Key Architectural Guarantees
-1. **Strict UI/Backend Separation:** No module under `quantdesk/strategy/`, `quantdesk/backtest/`, `quantdesk/risk/`, `quantdesk/costs/`, `quantdesk/data/`, `quantdesk/ml/`, `quantdesk/live/`, or `quantdesk/viz/` imports `streamlit`. All analytics run cleanly in CLI, multiprocessing workers, headless endpoints, and automated tests.
-2. **Loose Coupling to OpenAlgo:** QuantDesk has **zero runtime `import openalgo` dependencies**. Everything communicates over OpenAlgo's documented HTTP JSON v1 API (`127.0.0.1:5000`), and `openalgo-charts` v2.7.5 (Apache-2.0) is vendored locally inside [quantdesk/viz/assets/openalgo-charts/](quantdesk/viz/assets/openalgo-charts/).
-3. **Two-Layer Code Safety:** Every strategy compiled through QuantDesk passes both `validate_preset()` (input schema + expression validation) and `assert_safe_ast()` (compiled source AST sandbox blocking dangerous imports, builtins, and dunder escapes). Custom formulas use a strict expression-only AST evaluator (`assert_safe_formula()`).
-4. **Honest Backtest Accounting:** Out-of-sample Optuna/Grid validation, Walk-Forward Optimization (WFO), India segment-accurate statutory charges (STT, stamp duty, exchange fees, SEBI turnover, brokerage, GST), NSE trading-calendar missing-day penalties, and content/config/strategy SHA reproducibility hashes.
+- UI modules live under `quantdesk/ui/`. Strategy, backtest, risk, costs, data, ML, and chart helpers do not import Streamlit.
+- The shell is [`app_main.py`](app_main.py). It draws the sidebar and dispatches one `render(ctx)` page.
+- Compiled strategies pass `validate_preset()` and `assert_safe_ast()` before `exec`. Custom formulas pass `assert_safe_formula()`.
+- India charges from `quantdesk/costs/india.py` are applied inside the backtest, not only on a report after the fact.
 
----
+## The 16 pages
 
-## All 16 Dashboard Pages
+The sidebar radio is the navigation. Labels below are the radio labels in `quantdesk/ui/components.py`. Broker pages stop with an authentication notice until Upstox or OpenAlgo is connected. The other pages run with no login.
 
-Local research, backtesting, charting, optimization, results, and dry-run features work **without any broker login**. Only live brokerage downloads and Upstox expired options require active authentication.
-
-| Category | Page | Purpose |
+| Radio label | Module | Needs login |
 |---|---|---|
-| **Broker Downloads** | `🗃️ Master Data Downloader` | Fetch exchange instrument lists & run universe presets |
-| | `📊 Single Instrument Data` | Async historical OHLCV download + minute resampling + CSV/Parquet export |
-| | `📦 Bulk Data Downloader` | Multi-symbol basket downloads with chunk completeness & retry telemetry |
-| | `📉 Options Chain (Upstox)` | Upstox expired/active expiry contracts & options chain downloader |
-| **Data & OpenAlgo** | `📡 Data Hub & OpenAlgo` | Coverage catalog, provisional-safe incremental top-up, ZIP export, OpenAlgo status & live search |
-| | `📁 Local Data Converter` | Import/normalize local CSV & Parquet OHLCV files (`+05:30` / naive IST) |
-| | `🗄️ Download Logs` | Inspect downloaded files recorded in `downloads_log` |
-| | `🛠️ Data Management` | Rebuild DB catalog from disk (`recovery.py`) & backup management |
-| | `⚙️ Settings` | Brokerage, slippage, paths, India charges, instrument rules, trading rules |
-| **Research & Backtest** | `🛠️ Strategy Builder` | **Builder v2:** Simple/Pro modes, 31 indicators + Custom Formula, grouped rules, lookbacks, templates & plain-English summary |
-| | `📈 Strategy & Indicator Plotter` | Signal inspection sheet & interactive multi-panel OpenAlgo / Plotly chart |
-| | `🚀 Backtester` | Single run, WFO, Optuna/Grid OOS optimizer, Folder Batch Mode, Monte Carlo, QuantStats & India tax export |
-| | `📊 Chart Backtester (Terminal)` | Chart-first terminal with linked Equity/Drawdown, client-side Bar-by-Bar Replay HUD & clickable Trade Blotter |
-| | `📊 Backtest Results` | Leaderboard comparing single + batch runs, Sharpe/DSR & saved equity curves |
-| | `🤖 ML Pattern Finder` | XGBoost feature importance + Wilson/FDR-gated out-of-sample decision-tree rules |
-| **Live & Automation** | `🚦 Live Monitor & Deploy` | Live OpenAlgo funds/positions/orders monitor, 1-cycle dry/live checks, isolated background runner & `.py` bot export |
+| Master Data Downloader | `quantdesk/ui/pages/master_downloader.py` | Yes |
+| Single Instrument Data | `quantdesk/ui/pages/single_instrument.py` | Yes |
+| Bulk Data Downloader | `quantdesk/ui/pages/bulk_downloader.py` | Yes |
+| Options Chain (Upstox) | `quantdesk/ui/pages/options_chain.py` | Yes |
+| Local Data Converter | `quantdesk/ui/pages/local_converter.py` | No |
+| Download Logs | `quantdesk/ui/pages/download_logs.py` | No |
+| Data Hub & OpenAlgo | `quantdesk/ui/pages/data_hub.py` | No (top-up needs a login) |
+| Data Management | `quantdesk/ui/pages/data_management.py` | No |
+| Settings | `quantdesk/ui/pages/settings.py` | No |
+| Strategy Builder | `quantdesk/ui/pages/strategy_builder.py` | No |
+| Strategy & Indicator Plotter | `quantdesk/ui/pages/plotter.py` | No |
+| Backtester | `quantdesk/ui/pages/backtester.py` | No |
+| Chart Backtester (Terminal) | `quantdesk/ui/pages/chart_terminal.py` | No |
+| Backtest Results | `quantdesk/ui/pages/results.py` | No |
+| Live Monitor & Deploy | `quantdesk/ui/pages/live_deploy.py` | No (orders need OpenAlgo) |
+| ML Pattern Finder | `quantdesk/ui/pages/ml_finder.py` | No |
 
----
+On-page headings sometimes differ from the radio label (for example Data Management is titled "Backup & Recovery", and Download Logs is titled "Download History Log"). The walkthrough uses the radio label and the heading you will see.
 
-## Quick Start (Windows & Cross-Platform)
+## Prerequisites
 
-### Option A — One-Click Windows Launch
-```bat
-install.bat            :: sets up isolated QuantDesk .venv (Python 3.12 via uv)
-run.bat                :: launches QuantDesk dashboard at http://localhost:8501
-```
+- Python **3.11 or newer** (`requires-python` in `pyproject.toml`). The audit run used Python 3.12.3.
+- A broker session only when you download from Upstox or OpenAlgo, or when you send paper or live orders.
+- For paper or live orders: OpenAlgo Web or OpenAlgo Desktop listening on the host you type (the sidebar default is `http://127.0.0.1:5000`).
+- Optional Windows helpers: `install.bat`, `run.bat`, `install_openalgo.bat`, `run_with_openalgo.bat`.
 
-Optional separate **OpenAlgo Sidecar** workflow (keeps OpenAlgo in its own isolated `services\openalgo\.venv` so dependencies never conflict with QuantDesk — or simply run **OpenAlgo Desktop** at `http://127.0.0.1:5000`):
-```bat
-install_openalgo.bat   :: clones & installs OpenAlgo into services\openalgo\.venv
-run_with_openalgo.bat  :: starts OpenAlgo sidecar (if port 5000 is free) + QuantDesk
-```
+Runtime dependencies are in [`requirements.txt`](requirements.txt) and match the `[project].dependencies` list in `pyproject.toml`. Test extras are in [`requirements-dev.txt`](requirements-dev.txt) (`pytest`, `pytest-timeout`). Flask is optional: `pip install -e ".[openalgo]"`.
 
-### Option B — Manual Setup (Windows / macOS / Linux)
+## Install and launch
+
 ```bash
 python -m venv .venv
-# Windows: .venv\Scripts\activate
-# macOS/Linux: source .venv/bin/activate
+source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 streamlit run app_main.py
 ```
 
-### Option C — Editable Package + Headless OpenAlgo Extra
+The app listens on port 8501 by Streamlit's default. Windows one-click scripts:
+
+```bat
+install.bat
+run.bat
+```
+
+Headless entry point after an editable install:
+
 ```bash
 pip install -e ".[openalgo]"
-```
-Exposes the `quantdesk-live` CLI entrypoint (`quantdesk.live.signal_runner:main`) and optional Flask blueprint support.
-
----
-
-## Authentication Setup (Upstox & OpenAlgo)
-
-QuantDesk's sidebar supports **two clean authentication paths**:
-
-1. **Upstox (Direct OAuth + Options Chain):**
-   - Enter your `Upstox API Key`, `Upstox API Secret`, and `Redirect URI` (default `http://localhost:8501`) in the sidebar and click **`Save to .env`** (writes gitignored `.env` at the project root so keys persist across OAuth redirects and restarts).
-   - Click **`👉 Open Upstox Login (New Tab)`**, sign in on Upstox, paste the `?code=...` value (or full redirect URL) into `Auth Code (from URL)`, and click **`Login (Upstox)`**.
-
-2. **OpenAlgo (Unified Gateway for 38+ Brokers):**
-   - Run **OpenAlgo Web** or **OpenAlgo Desktop** (Tauri/Rust) locally at `http://127.0.0.1:5000` and authenticate your broker once in OpenAlgo's UI.
-   - Copy your OpenAlgo API key into QuantDesk's sidebar under **`OpenAlgo`** (`http://127.0.0.1:5000`) and click **`Connect OpenAlgo`**.
-   - QuantDesk automatically verifies `/api/v1/ping` and `/api/v1/analyzer` (Sandbox vs Live mode).
-
----
-
-## Core Workflows
-
-### 1. Build Strategies Without Coding (`🛠️ Strategy Builder`)
-- **Simple (Guided) Mode** for beginners: 5 1-click **Starter Templates** (*Golden Cross*, *RSI Oversold Bounce*, *Bollinger Breakout*, *Supertrend + Volume Surge*, *Intraday MIS Pullback*), beginner indicator descriptions, readable auto-names (`EMA_14`, `RSI_14`), live **Plain-English Strategy Summary**, beginner trap **Sanity Warnings**, and **Quick Test Strategy (Preview)**.
-- **Pro (All Controls) Mode** for complex systems:
-  - **27 classic & normalized indicators** (SMA, EMA, WMA, ALMA, RSI, MACD, Bollinger, ATR, Supertrend, Parabolic SAR, ADX, Stochastic, VWAP, Keltner, Donchian, Hurst Exponent, HMM Regime, Z-Score, Percentile Rank, ATR-Normalized Slope/Distance).
-  - **4 custom building blocks:** `Series Math` (`add`, `sub`, `mul`, `div`, `pct_diff` across two series or fixed constants), `Rolling Stat` (`max`, `min`, `mean`, `sum`, `std`), `Bar Shift`, and **`Custom Formula`** (`(Close - ema(Close, 20)) / atr(14)` with AST whitelist checks blocking assignments, loops, and dangerous builtins).
-  - **Grouped Logic & Lookbacks:** parenthesized condition groups `(A AND B) OR (C AND D)`, rule `NOT` negation, timing conditions (`Now`, `N bars ago`, `Within last N bars`, `For N consecutive bars`), No-Trade Regime filters, Range Zones, and **Intraday Entry Time Windows (`HH:MM`–`HH:MM`) + MIS Square-Off**.
-  - **Institutional Risk Sizing:** Static %, ATR Volatility Stop, Trailing %, Indicator Exit, Breakeven stop ratchet, Scale-out partial exits, Time stop (`max_bars_in_trade`), Risk-% equity sizing, Half/Full Adaptive Kelly sizing, and Max-DD circuit breaker.
-
-### 2. Visual Chart Terminal & Replay (`📊 Chart Backtester (Terminal)`)
-- Select any downloaded dataset + compiled strategy or Starter Template.
-- Tweak indicator periods, rule thresholds, SL/TP/Trailing %, direction, or India cost segment without overwriting your Builder preset.
-- Explore trades on an offline **OpenAlgo Interactive Terminal** featuring:
-  - Client-side **Bar-by-Bar Replay** (`⏮ Start`, `▶ Play / ⏸ Pause`, `⏭ Step`, `1x–50x`, progress scrubber, live OHLC/Equity/DD/Win-Rate HUD)
-  - Synchronized bottom **Equity & Drawdown %** chart via `createLinkGroup`
-  - **Clickable Trade Blotter** jumping the chart directly to any trade with Entry, Exit, SL, and TP `PriceLine` overlays
-
-### 3. Incremental Data Management (`📡 Data Hub & OpenAlgo`)
-- View all stored Parquet/CSV coverage (`symbol`, `interval`, actual bar dates, file size) and optionally score NSE trading-calendar gaps.
-- Run **1-click Incremental Top-Up to Today**: rewinds a configurable lookback guard window (default 2 days) and merges with `keep="last"` so incomplete intraday bars from earlier pre-close fetches are cleanly overwritten.
-- Export selected datasets as a single **ZIP archive**.
-
----
-
-## OpenAlgo Ecosystem Integration
-
-QuantDesk treats OpenAlgo as a clean HTTP sidecar (`127.0.0.1:5000`):
-- **Historical Data Adapter (`quantdesk/brokers/openalgo.py`):** Pulls history across all OpenAlgo brokers via strict Marshmallow payloads (`/api/v1/history`, `/api/v1/search`) and normalizes epoch timestamps to tz-naive IST.
-- **Sidecar Monitor (`quantdesk/integrations/openalgo_manager.py`):** Detects running OpenAlgo Web or OpenAlgo Desktop instances, measures latency, and provides commands for an optional isolated sidecar environment (`services/openalgo/`).
-- **Risk-Guarded Live Runner (`quantdesk/live/`):**
-  - Never executes live trading loops inside Streamlit reruns.
-  - Defaults to **`alert_only`**, supports **`sandbox`** (OpenAlgo Analyzer virtual capital), and gates **`live`** behind an explicit confirmation flag plus daily loss, max trades/day, max open positions, and bar deduplication checks.
-  - CLI usage:
-    ```bash
-    python -m quantdesk.live.signal_runner --preset strategies/my_strat.json --symbol RELIANCE --exchange NSE --interval 15m --mode alert_only --once
-    ```
-- **Standalone Bot Exporter (`quantdesk/strategy/openalgo_export.py`):** Exports a runnable, secret-free Python script using `OPENALGO_API_KEY` from environment variables.
-
----
-
-## Headless API, CLI & Packaging (`v9.0.0`)
-
-For headless integration alongside OpenAlgo Flask deployments (`quantdesk/integrations/openalgo_blueprint.py`):
-
-```python
-from quantdesk.integrations.openalgo_blueprint import run_headless_backtest, create_openalgo_blueprint
-
-# Run a validated backtest headlessly without Streamlit:
-result = run_headless_backtest(preset_dict, ohlcv_records, initial_capital=100000.0, segment="Equity Intraday")
-
-# Optional Flask blueprint (requires `pip install -e ".[openalgo]"`):
-# app.register_blueprint(create_openalgo_blueprint("/quantdesk"))
+python -m quantdesk.live.signal_runner --help
 ```
 
----
+The CLI default mode is `alert_only`. It does not send orders until you pass `--mode sandbox` or `--mode live` (live also needs `--live-confirmed`).
 
-## Repository Layout
+Put Upstox and OpenAlgo credentials in a gitignored `.env` at the repository root, or type them in the sidebar. Never commit `.env`. `quantdesk/config.py` also loads `../.env` (the parent of the repo) before the local file. On a shared parent directory that can import unrelated variables. Prefer a `.env` inside this repository.
 
-```
-app_main.py                          Thin Streamlit shell (auth sidebar, 16-page nav, dispatcher)
-pyproject.toml                       PEP 621 package metadata (v9.0.0) & quantdesk-live CLI
-install.bat / run.bat                Windows uv virtual environment installer & launcher
-requirements.txt / requirements-dev.txt
-quantdesk/
-  config.py                          Paths, defaults, indicator placement & panel guide maps
-  core/                              db · settings_repo · logging · cache · reproducibility
-  data/                              loader · catalog · quality · corporate_actions · master_list · recovery · resample · saver
-  brokers/                           base · downloader · openalgo · upstox · (legacy zerodha · dhan)
-  strategy/                          models · indicators · codegen · compiler · templates · validation · presets · openalgo_export
-  backtest/                          engine · worker · batch · optimizer · wfo · metrics
-  risk/                              sizing · stops
-  costs/                             india (STT, stamp, exchange, SEBI, brokerage, GST fee models)
-  ml/                                patterns (XGBoost + FDR/Wilson decision-tree rule mining)
-  viz/                               openalgo_chart · openalgo_terminal · charts · assets/openalgo-charts/
-  live/                              openalgo_client · risk_guard · signal_runner
-  integrations/                      openalgo_manager · openalgo_blueprint
-  ui/                                components · builder_helpers · pages/*.py (16 modular pages)
-tests/                               Unit, security AST, parity, OpenAlgo charts/bridge & Streamlit AppTest suites
-docs/archive/                        Historical v5-v8 roadmaps & refactor index
-ARCHITECTURE.md / STATUS.md / CHANGELOG.md
-```
+## Settings without code changes
 
----
+Settings is the place to change research defaults. Empty stored JSON means the built-in seeds.
 
-## Testing & Verification
+| Section | What you can change |
+|---|---|
+| Backtesting defaults | Flat commission fraction, slippage fraction, margin, capital, plot and data folders, CSV/Parquet format |
+| India transaction charges | Dated statutory schedules and broker presets for every segment, including BSE Futures and BSE Options |
+| BSE option exchange history | Exchange-rate rows that replace only the BSE exchange charge between two dates |
+| Trading rules | Session clocks, square-off, option defaults, optimizer and walk-forward defaults, Kelly warmup, quality and ML gates, paper/live limits, premium folder, extra holidays, robustness thresholds |
+| Instrument reference | Lot, expiry weekday, strike step, tick, freeze, session, square-off, and charge segment per underlying. Add a symbol such as MIDCPNIFTY with **Add row** |
+| Import / export | JSON of all four parts, CSV of the instrument table and of the rate grid |
 
-Set a writable `NUMBA_CACHE_DIR` if running in a restricted environment:
+**Export all settings JSON** omits API keys, tokens, passwords, and broker host URLs. Import ignores those keys and does not delete ones already stored. Covered by `tests/test_trading_rules_settings.py`.
 
-```powershell
-# Run full test suite (use --ignore=tests/test_downloader.py if asyncio socketpair is restricted)
-python -m pytest tests/ --ignore=tests/test_downloader.py -p no:cacheprovider -q
+What stays in code, on purpose, is listed in [docs/trading-rules-settings.md](docs/trading-rules-settings.md): the charge formula (what GST is applied to), the embedded seed tables, the published NSE holiday file (Settings can add holidays, not delete published ones), ATM rounding, and the rule that a weekday expiry is not moved when that day is a holiday.
 
-# End-to-end headless Streamlit verification across all 16 UI pages + Backtester execution
+Two Settings ranges are wider than the Backtester widgets that read them. See [Known limits](docs/WALKTHROUGH.md#known-limitations) in the walkthrough.
+
+## Indian charges and derivatives
+
+Charge segments in `quantdesk/costs/india.py`:
+
+`Equity Intraday`, `Equity Delivery`, `Futures`, `Options`, `BSE Futures`, `BSE Options`.
+
+Two statutory schedules ship in the seed: `pre-2026-04-01` (effective from `1900-01-01`) and `2026-04-01`. From 2026-04-01, futures STT on the sell is 0.05% and options STT on the sell premium is 0.15%. NSE `Futures` and `Options` rows are unchanged by the BSE work.
+
+`SENSEX` and `BANKEX` select `BSE Options`. `SENSEX Futures` and `BANKEX Futures` select `BSE Futures`. From 1 Oct 2024 the BSE index-option exchange charge on the statutory schedule is ₹3,250 per crore of premium (0.000325), from BSE notice 20240927-37. Index futures exchange charge on that row is nil. Brokerage presets are Zerodha and Upstox. Those brokerage figures were not re-read against a BSE-specific broker page.
+
+Earlier BSE exchange slabs live in `bse_option_schedules` (Settings → BSE option exchange history). They are seeded from OpenAlgo Python SDK 2.4.1 and are **unverified** here. An empty list turns the overlay off. Dates before 2020-07-01 are not in the overlay, so they use the BSE exchange rate on the statutory schedule (₹3,250 per crore).
+
+Lot size, expiry weekday, and strike step: `quantdesk.costs.reference`. QuantDesk marks a lookup `verified` only when `_verification` in that module names a circular this project read for that date. OpenAlgo's own status can be `verified` while QuantDesk's status is `unverified`. The seed has 43 lot rows, 32 expiry rows, and 8 strike rows. OpenAlgo marks every lot and expiry row verified, and 6 of 8 strike rows verified. That is OpenAlgo's flag, not QuantDesk's. Read [docs/bse-charges-and-reference.md](docs/bse-charges-and-reference.md) before treating a number as checked.
+
+The reference rows are adapted from the MIT-licensed OpenAlgo Python SDK 2.4.1 tables. Copyright (c) 2024-2026 Rajandran R. The permission notice is in the `reference.py` module docstring. QuantDesk itself stays AGPL-3.0-or-later.
+
+## Options backtests
+
+Turn on **Execute on options** in the Strategy Builder or the Backtester. The compiled strategy supplies entry and exit times on the index or futures file. Fills are the open of an expired option contract (nearest weekly with `min_days` left, ATM/ITM/OTM, lot from the reference table, India charges including BSE). The position is flat at the square-off clock (default 15:15). Premiums are Parquet under `SYMBOL/YYYY-MM-DD/{strike}CE.parquet`.
+
+**Sync expired premiums** runs only after that button click, and only with an Upstox session already open. The token is not written into the page error text.
+
+Walk-forward on that path uses the same **Anchored** / **Rolling** control. The purge gap is the longer of the exit time stop and the square-off, so a trade does not cross an in-sample / out-of-sample split. The index optimizer is not used while Execute on options is on.
+
+See [docs/options-premium-backtests.md](docs/options-premium-backtests.md).
+
+## OpenAlgo paper and live
+
+The OpenAlgo execution adapter is `OpenAlgoAdapter` in `quantdesk/execution/openalgo_adapter.py`, written against OpenAlgo **2.0.4.2** (REST `/api/v1`). `OpenAlgoClient` is a subclass kept for older callers. Every in-process OpenAlgo HTTP call goes through it.
+
+- `POST /api/v1/closeposition` is refused. Symbol exits use `close_position(symbol=...)`.
+- Analyzer status is read with the API key only. QuantDesk does not call `/api/v1/analyzer/toggle`.
+- Paper cycles (`run_analyzer_paper`) send orders only when the account is **already** in analyzer mode.
+- Live Monitor defaults to **Paper (Analyzer)** (`sandbox`). **Alert only** sends no order. **Live** stays disabled until you check `live_confirmed`.
+- The standalone script exporter reads `OPENALGO_API_KEY` from the environment. It does not embed the key.
+- The same `build_strategy_code` strategy is used for backtest, paper, and live (`quantdesk/strategy/shared.py`). **Compare paper fills with backtest** reports slippage, latency, and missed signals.
+
+Do not point this app at a live broker account until you have read the [safety checklist](docs/WALKTHROUGH.md#live-safety-checklist).
+
+## Tests
+
+```bash
+pip install -r requirements-dev.txt
+python -m pytest tests/ -q
 python tests/verify_app.py
-
-# Deep UI feature checks (plotter, strategy builder, settings, grid optimizer)
-python tests/verify_features.py
 ```
 
----
+Audit run on 2026-12-17, Python 3.12.3, pandas 3.1.2: **257 passed, 67 skipped, 0 failed**. Every skip is `sample CSV not present; set QUANTDESK_TEST_CSV`. The default path in `tests/conftest.py` is a maintainer Windows file that is not in the git tree. `tests/verify_app.py` rendered all 16 pages with no login. The scripted **Run Backtest** click did not find the button because the download log was empty; that button is drawn only after a dataset exists and a strategy has been compiled.
 
-## License & Commercial Use (`AGPL-3.0` Dual-Licensing)
+`tests/test_downloader.py` is part of the suite and passed in this environment. Ignore it only if asyncio socketpair is blocked (some locked-down Windows hosts).
 
-- **Open Source License (`AGPL-3.0`):** QuantDesk is free and open-source software licensed under the **GNU Affero General Public License v3.0** (see [LICENSE](LICENSE)).
-- **Network / SaaS Copyleft:** If you modify QuantDesk and either distribute it **or run it as a web/network/SaaS service for other users**, you **must** make the complete source code of your modified version publicly available under `AGPL-3.0`.
-- **Commercial Closed-Source Restriction:** Any commercial entity wishing to deploy modified versions internally as a closed product/service without open-sourcing changes back to the community under `AGPL-3.0` must obtain a separate **commercial license** from the maintainer (`gauravrakhecha@gmail.com`).
-- **Contributing:** See [CONTRIBUTING.md](CONTRIBUTING.md) before opening Pull Requests.
-- **Third-Party Notices:** Vendored [`openalgo-charts`](quantdesk/viz/assets/openalgo-charts/) v2.7.5 is licensed under Apache-2.0 with its original `LICENSE` and `NOTICE` preserved cleanly.
+Some chart tests set `NUMBA_CACHE_DIR` because a dependency may write a Numba cache. QuantDesk itself does not import Numba. Set that variable if a restricted environment cannot write the default cache directory.
 
----
+## Layout
 
-## Security & Trading Disclaimer
+```
+app_main.py                 Streamlit shell
+pyproject.toml              package metadata 9.0.0, optional [openalgo], quantdesk-live
+quantdesk/config.py         paths and defaults
+quantdesk/core/             db, settings, logging, settings import/export
+quantdesk/costs/            India charges, reference tables, instrument rows, trading rules
+quantdesk/data/             loader, catalog, quality, holidays, option premiums
+quantdesk/brokers/          Upstox, OpenAlgo, and legacy Zerodha/Dhan fetchers
+quantdesk/strategy/         builder models, 31 indicator types, compiler, export
+quantdesk/backtest/         engine, optimizer, walk-forward, options premiums, robustness
+quantdesk/execution/        OpenAlgoAdapter and analyzer paper report
+quantdesk/live/             risk guard and signal runner
+quantdesk/ui/pages/         one module per page, plus settings_rules.py
+tests/                      unit tests and Streamlit AppTest checks
+docs/                       walkthrough, release notes, charge and options notes
+```
 
-- **Secrets:** Never commit `.env`, SQLite `.db` files, or API keys. `.gitignore` excludes `.env`, `*.db`, `data/`, `plots/`, `.venv/`, and local caches.
-- **No Financial Advice / Live Trading Risk:** QuantDesk is provided for educational, backtesting, and algorithmic workflow research. Always test strategies thoroughly in **`alert_only`** and **OpenAlgo `sandbox` (Analyzer)** modes before enabling **`live`** execution, and configure conservative daily max-loss kill switches.
+The sidebar broker radio is **Upstox** or **OpenAlgo** only. Zerodha and Dhan candle fetchers remain in `quantdesk/brokers/` for the downloader registry. They are not a sidebar choice.
 
-## Optimiser robustness panel
+There are **31** entries in `INDICATOR_TYPES`. Twenty-seven are classic or normalized indicators. The last four are Series Math, Rolling Stat, Bar Shift, and Custom Formula. Five starter templates ship in `quantdesk/strategy/templates.py`: Golden Cross, RSI Oversold Bounce, Bollinger Breakout, Supertrend + Volume Surge, and Intraday MIS Pullback.
 
-- Every grid and Optuna run reports CSCV probability of backtest overfitting, deflated Sharpe (grid trial count = configurations evaluated), net profit and profit factor without the top 1, 3 and 5 trades, slippage stress at 0, 1 and 2 points per side, in-sample versus out-of-sample for every grid point on the existing split, and a parameter-plateau score.
-- Pass and fail on that panel use Settings → trading rules → robustness thresholds (`min_oos_retention`, `max_drawdown_pct`, `min_trades`, `min_sharpe`, `plateau_score`).
+Charting uses vendored `openalgo-charts` **2.7.5** (Apache-2.0) under [`quantdesk/viz/assets/openalgo-charts/`](quantdesk/viz/assets/openalgo-charts/). The terminal replay controls are Start, Play/Pause, and Step, at 1x, 5x (the selected default), 15x, and 50x.
 
-## OpenAlgo execution adapter
+## License
 
-- Every in-process OpenAlgo call goes through `OpenAlgoAdapter` in `quantdesk/execution/openalgo_adapter.py`, written against OpenAlgo **2.0.4.2** (REST `/api/v1`). Symbol exits never call account-wide `/api/v1/closeposition`.
+QuantDesk is licensed under the GNU Affero General Public License v3.0 or later. The text is [`LICENSE`](LICENSE). `pyproject.toml` declares `AGPL-3.0-or-later`.
 
-## Shared strategy paper report
+If you modify QuantDesk and distribute it, or run a modified version as a network service for other users, the AGPL requires you to offer the corresponding source under the same license. The project also describes a separate commercial licence for closed deployments. That offer is in [CONTRIBUTING.md](CONTRIBUTING.md) and is not a term of the AGPL text itself. Contact the maintainer named there.
 
-- One `build_strategy_code` strategy drives backtest, analyzer paper, and live. Paper orders stay in OpenAlgo analyzer mode through `OpenAlgoAdapter` (no account toggle, no `/api/v1/closeposition`). The paper-vs-backtest report compares fills on slippage, latency, and missed signals. Live Monitor defaults to paper; live orders need an explicit confirmation.
+Source files do not carry per-file license headers. The repository `LICENSE` file is the license.
 
-## BSE charges and index reference tables
+Third-party notices:
 
-- SENSEX and BANKEX futures and options use BSE rows in the India charge schedules (NSE Futures and Options are unchanged). Pre-1 Oct 2024 BSE option exchange slabs are an editable overlay that does not move the NSE totals. `quantdesk.costs.reference` gives dated lot size, expiry weekday and strike step for NIFTY, BANKNIFTY, FINNIFTY, SENSEX and BANKEX (`docs/bse-charges-and-reference.md`).
-- Lot size, expiry, strike step, tick, freeze, session and square-off are editable in Settings, including new underlyings, without a code change (`docs/trading-rules-settings.md`).
+- `openalgo-charts` 2.7.5, Apache-2.0, `LICENSE` and `NOTICE` kept in the vendored folder.
+- Embedded index reference rows, MIT, OpenAlgo Python SDK 2.4.1, Copyright (c) 2024-2026 Rajandran R. Notice kept in `quantdesk/costs/reference.py`.
 
-## Options premium backtests
+## More documents
 
-- Signals on the index or futures fill on expired option premiums (nearest weekly, ATM/ITM/OTM, intraday exits, dated lots, India charges including BSE). See `docs/options-premium-backtests.md`.
-- Walk-forward on those premiums uses the Backtester's anchored and rolling windows when Execute on options is on. The purge gap is the longer of the exit time stop and the session flat at 15:15, so no trade spans an in-sample/out-of-sample split.
+- [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md) — page-by-page use
+- [docs/RELEASE_NOTES_v10.md](docs/RELEASE_NOTES_v10.md) — text for a GitHub release
+- [CHANGELOG.md](CHANGELOG.md) — history from earlier tags through this candidate
+- [docs/bse-charges-and-reference.md](docs/bse-charges-and-reference.md)
+- [docs/trading-rules-settings.md](docs/trading-rules-settings.md)
+- [docs/options-premium-backtests.md](docs/options-premium-backtests.md)
+- [ARCHITECTURE.md](ARCHITECTURE.md) · [STATUS.md](STATUS.md) · [CONTRIBUTING.md](CONTRIBUTING.md)
+
+Nothing in this repository is financial advice. Backtests are simulations. Live orders are real money and stay off until you confirm them.

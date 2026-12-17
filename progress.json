@@ -1,8 +1,8 @@
 {
   "project": "QuantDesk — Modular Market Data, No-Code Research & OpenAlgo Execution Suite",
-  "as_of": "2026-11-27",
+  "as_of": "2026-12-17",
   "current_version": "v9.0",
-  "one_line_status": "v9.0 SHIPPED — No-Code Builder v2, offline OpenAlgo Charts v2.7.5 + Bar-by-Bar Replay Terminal, unified Upstox/OpenAlgo broker gateway + Data Coverage Catalog incremental top-up, and isolated risk-guarded Live Operations Monitor & Bot Exporter (218 pytest checks + 16-page AppTest).",
+  "one_line_status": "Package metadata is still v9.0.0. main after that tag is the v10 docs candidate: Settings charges and trading rules, BSE rows, options-premium backtests and walk-forward, robustness panel, one OpenAlgo adapter. Audit 2026-12-17: pytest 257 passed, 67 skipped, 0 failed. Do not tag v10 until the version string moves.",
   "milestones": {
     "v7_1_trustworthy_core": "DONE — AST sandbox + preset validation, real India statutory charges, risk-% sizing, ATR/breakeven/scale-out/time stops, adaptive Kelly sizing.",
     "v8_0_to_v8_2": "DONE — Data integrity (ChunkDownloadError + NSE calendar quality gate), HTF causality + tax CSV export + root flat layout.",

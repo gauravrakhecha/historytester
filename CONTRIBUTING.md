@@ -23,7 +23,8 @@ QuantDesk is released under the **GNU Affero General Public License v3.0 (`AGPL-
 4. Run verification before opening a PR:
    ```powershell
    python -m compileall -q quantdesk app_main.py
-   python -m pytest tests/ --ignore=tests/test_downloader.py -p no:cacheprovider -q
+   python -m pytest tests/ -q
+   # If asyncio socketpair is blocked, add: --ignore=tests/test_downloader.py
    python tests/verify_app.py
    python tests/verify_features.py
    ```

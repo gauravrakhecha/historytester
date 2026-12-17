@@ -1,6 +1,6 @@
 # Architecture — QuantDesk (Modular Edition, v9.0)
 
-This document explains how **QuantDesk v9.0** is structured, how data and execution flow across layers, and how to extend modules cleanly without introducing tight UI or third-party server coupling.
+This document explains how **QuantDesk** is structured, how data and execution flow across layers, and how to extend modules cleanly without introducing tight UI or third-party server coupling. It was written for tag v9.0. Later `main` commits add `quantdesk/costs/reference.py`, `quantdesk/costs/instruments.py`, `quantdesk/costs/trading_rules.py`, `quantdesk/execution/openalgo_adapter.py`, `quantdesk/backtest/options_premium.py`, and `quantdesk/backtest/robustness.py`. The current map is [README.md](README.md). The package version string is still 9.0.0.
 
 ## Design Principles
 
