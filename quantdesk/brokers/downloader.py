@@ -139,8 +139,8 @@ def iter_download_chunks(start_date, end_date, interval: str):
     days and is rejected as "more than one year"). Chunks abut but do not
     overlap, so a boundary candle is not requested twice.
     """
-    label = str(interval or "")
-    minute = label in ("1 Minute", "1minute", "1m", "1min")
+    label = str(interval or "").strip().lower()
+    minute = label in ("1 minute", "1minute", "1m", "1min")
     curr = start_date
     chunks = []
     while curr <= end_date:

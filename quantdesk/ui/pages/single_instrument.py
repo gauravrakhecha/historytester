@@ -19,13 +19,18 @@ def render(ctx):
 
     with col1:
         st.subheader("1. Asset Selection")
-        selected_row = C.render_instrument_selector(ctx.master_df, "single", ctx.master_meta)
+        selected_row = C.render_instrument_selector(
+            ctx.master_df, "single", ctx.master_meta, broker=ctx.broker, auth_dict=ctx.auth_dict,
+        )
 
     with col2:
         st.subheader("2. Settings")
         st.checkbox("Sanitize Corporate Actions (Splits, Bonuses, Dividends)", value=True, key="apply_corp_actions_single")
         st.session_state["apply_corp_actions"] = st.session_state.get("apply_corp_actions_single", True)
-        interval_select = st.selectbox("Interval", ["1 Minute", "Day", "Custom (Minutes)"])
+        tf_state = C.openalgo_timeframe_state(ctx)
+        if tf_state.get("caption"):
+            st.caption(tf_state["caption"])
+        interval_select = st.selectbox("Interval", tf_state["options"], key="single_interval")
         custom_val = 1
         if interval_select == "Custom (Minutes)":
             custom_val = st.number_input("Minutes (e.g. 7)", min_value=1, value=7)

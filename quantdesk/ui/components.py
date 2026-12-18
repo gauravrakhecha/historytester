@@ -233,6 +233,67 @@ def exchange_upstox_token(
     return False, f"Login Failed (HTTP {resp.status_code}): {err_detail}"
 
 
+def _render_openalgo_status_pill(secret: str = "") -> str:
+    """Sidebar status line. Never includes the OpenAlgo API key."""
+    from quantdesk.brokers.openalgo import format_openalgo_status_line
+
+    info = st.session_state.get("openalgo_ping_info") or {}
+    ping_ok = st.session_state.get("openalgo_ping_ok")
+    if ping_ok is None and st.session_state.auth_dict.get("broker") == "OpenAlgo":
+        ping_ok = True
+    if ping_ok is True:
+        reachable: bool | None = True
+    elif ping_ok is False:
+        reachable = False
+    else:
+        reachable = None
+    line = format_openalgo_status_line(info, reachable=reachable, ping_ok=ping_ok, secret=secret)
+    st.sidebar.caption(line)
+    last_error = st.session_state.get("openalgo_last_error")
+    if last_error:
+        st.sidebar.error(str(last_error))
+    return line
+
+
+def _apply_openalgo_probe(host: str, key: str, info: dict, *, ok: bool, remember: bool, settings_repo) -> None:
+    """Store a ping result, refresh intervals, and rerun. The API key is not rendered."""
+    from quantdesk.brokers.openalgo import (
+        connection_mode_label,
+        get_cached_openalgo_intervals,
+        invalidate_openalgo_interval_cache,
+        public_probe_info,
+    )
+
+    safe = public_probe_info(info, secret=key)
+    st.session_state["openalgo_ping_info"] = safe
+    st.session_state["openalgo_ping_ok"] = bool(ok)
+    if ok:
+        st.session_state.auth_dict = {
+            "broker": "OpenAlgo",
+            "host_url": host,
+            "api_key": key,
+        }
+        st.session_state.pop("openalgo_last_error", None)
+        if remember:
+            try:
+                settings_repo.save({"openalgo_host_url": host, "openalgo_api_key": key})
+            except Exception:  # noqa: BLE001
+                pass
+        try:
+            get_cached_openalgo_intervals(host, key, refresh=True)
+        except Exception:  # noqa: BLE001
+            pass
+        oa_broker = safe.get("broker") or "Unknown"
+        oa_mode = connection_mode_label(safe, reachable=True, ping_ok=True)
+        st.sidebar.success(f"OpenAlgo Connected ({oa_broker} • {oa_mode})")
+        st.rerun()
+    invalidate_openalgo_interval_cache(host, key)
+    err_msg = safe.get("message") or safe.get("error") or "Could not connect to OpenAlgo."
+    st.session_state["openalgo_last_error"] = str(err_msg)
+    st.sidebar.error(str(err_msg))
+    st.rerun()
+
+
 def render_auth_sidebar() -> tuple[str, dict, bool]:
     """Render the broker auth sidebar and return (broker, auth_dict, is_authenticated)."""
     _load_dotenv_if_present()
@@ -252,18 +313,15 @@ def render_auth_sidebar() -> tuple[str, dict, bool]:
     is_auth = st.session_state.auth_dict.get("broker") == selected_broker
     if is_auth:
         st.sidebar.success(f"{selected_broker} Authenticated")
-        if selected_broker == "OpenAlgo":
-            oa_info = st.session_state.get("openalgo_ping_info") or {}
-            if oa_info:
-                oa_broker = oa_info.get("broker") or "Unknown"
-                from quantdesk.brokers.openalgo import connection_mode_label
-                oa_mode = connection_mode_label(oa_info, reachable=True, ping_ok=True)
-                lat = oa_info.get("latency_ms")
-                lat_txt = f" • {lat:.0f} ms" if isinstance(lat, (int, float)) else ""
-                st.sidebar.caption(f"Connected Broker: **{oa_broker}** | Mode: **{oa_mode}**{lat_txt}")
         if st.sidebar.button("Logout", key="broker_logout_btn"):
             st.session_state.auth_dict = {}
             st.session_state.pop("openalgo_ping_info", None)
+            st.session_state.pop("openalgo_ping_ok", None)
+            try:
+                from quantdesk.brokers.openalgo import clear_openalgo_gateway_cache
+                clear_openalgo_gateway_cache()
+            except Exception:  # noqa: BLE001
+                pass
             st.rerun()
 
     if selected_broker == "Upstox":
@@ -335,7 +393,12 @@ def render_auth_sidebar() -> tuple[str, dict, bool]:
                     st.sidebar.error(result)
 
     elif selected_broker == "OpenAlgo":
-        from quantdesk.brokers.openalgo import normalize_host_url, ping_openalgo
+        from quantdesk.brokers.openalgo import (
+            format_openalgo_status_line,
+            normalize_host_url,
+            openalgo_login_url,
+            ping_openalgo,
+        )
 
         default_host = (
             os.getenv("OPENALGO_HOST_URL")
@@ -351,32 +414,24 @@ def render_auth_sidebar() -> tuple[str, dict, bool]:
             key="openalgo_api_key_input",
         )
         oa_remember = st.sidebar.checkbox("Remember OpenAlgo Host & API Key", value=True, key="openalgo_remember_cfg")
+        clean_host = normalize_host_url(oa_host)
+        clean_key = (oa_key or "").strip()
+        _render_openalgo_status_pill(clean_key)
+        st.sidebar.link_button("🔗 Open OpenAlgo Login", openalgo_login_url(clean_host), width="stretch")
 
-        if st.sidebar.button("Connect OpenAlgo", key="openalgo_connect_btn", width="stretch"):
-            clean_host = normalize_host_url(oa_host)
-            clean_key = (oa_key or "").strip()
+        c_connect, c_check = st.sidebar.columns(2)
+        connect_clicked = c_connect.button("Connect OpenAlgo", key="openalgo_connect_btn", width="stretch")
+        check_clicked = c_check.button("🔄 Check Connection", key="openalgo_check_btn", width="stretch")
+        if connect_clicked or check_clicked:
             ok, info = ping_openalgo(clean_host, clean_key)
-            if ok:
-                st.session_state.auth_dict = {
-                    "broker": "OpenAlgo",
-                    "host_url": clean_host,
-                    "api_key": clean_key,
-                }
-                st.session_state["openalgo_ping_info"] = info
-                if oa_remember:
-                    try:
-                        settings_repo.save({"openalgo_host_url": clean_host, "openalgo_api_key": clean_key})
-                    except Exception:
-                        pass
-                oa_broker = info.get("broker") or "Unknown"
-                from quantdesk.brokers.openalgo import connection_mode_label
-                oa_mode = connection_mode_label(info, reachable=True, ping_ok=True)
-                st.sidebar.success(f"OpenAlgo Connected ({oa_broker} • {oa_mode})")
-                st.rerun()
-            else:
-                err_msg = (info or {}).get("message") or "Could not connect to OpenAlgo."
-                st.sidebar.error(err_msg)
-                st.sidebar.link_button("Open OpenAlgo UI", clean_host)
+            _apply_openalgo_probe(
+                clean_host,
+                clean_key,
+                info,
+                ok=ok,
+                remember=oa_remember,
+                settings_repo=settings_repo,
+            )
 
     is_auth = st.session_state.auth_dict.get("broker") == selected_broker
     return selected_broker, st.session_state.auth_dict, is_auth
@@ -405,12 +460,101 @@ def render_save_folders(key_prefix: str, default_parquet: str, parquet_label: st
     return parquet_dir, csv_dir
 
 
-def render_instrument_selector(master_df: pd.DataFrame, key_prefix: str, meta: dict | None = None):
+_FALLBACK_MASTER = object()
+
+
+def openalgo_timeframe_state(ctx) -> dict:
+    """Interval options for the current page context.
+
+    OpenAlgo uses the connected broker's ``/api/v1/intervals`` list when that
+    call succeeds. Any failure keeps the historical default interval list.
+    """
+    from quantdesk.brokers.openalgo import describe_openalgo_intervals, get_cached_openalgo_intervals
+
+    broker = getattr(ctx, "broker", "") or ""
+    if broker != "OpenAlgo":
+        return describe_openalgo_intervals(broker, None, fetch_ok=False)
+    auth = getattr(ctx, "auth_dict", None) or {}
+    host = str(auth.get("host_url") or "")
+    key = str(auth.get("api_key") or "").strip()
+    try:
+        info = st.session_state.get("openalgo_ping_info") or {}
+    except Exception:  # noqa: BLE001
+        info = {}
+    broker_name = str(info.get("broker") or "")
+    if not key:
+        return describe_openalgo_intervals("OpenAlgo", [], broker_name, fetch_ok=False)
+    fetched: dict = {}
+    try:
+        ok, labels, fetched = get_cached_openalgo_intervals(host, key)
+    except Exception:  # noqa: BLE001
+        ok, labels, fetched = False, [], {}
+    if not broker_name:
+        broker_name = str((fetched or {}).get("broker") or "")
+    return describe_openalgo_intervals("OpenAlgo", labels, broker_name, fetch_ok=ok)
+
+
+def _render_openalgo_live_picker(key_prefix: str, auth_dict: dict | None):
+    """Live ``/api/v1/search`` picker. Returns a row, or ``_FALLBACK_MASTER``."""
+    from quantdesk.brokers.openalgo import cached_search_openalgo_symbols
+
+    auth = auth_dict or {}
+    host = str(auth.get("host_url") or "").strip()
+    key = str(auth.get("api_key") or "").strip()
+    if not key:
+        st.caption("OpenAlgo API key is not set. Showing the cached master list.")
+        return _FALLBACK_MASTER
+
+    c_q, c_ex = st.columns([3, 1])
+    query = c_q.text_input(
+        "Search OpenAlgo symbol",
+        placeholder="e.g. RELIANCE, NIFTY, SBIN",
+        key=f"{key_prefix}_oa_query",
+    )
+    exchange = c_ex.selectbox(
+        "Exchange",
+        ["All", "NSE", "NFO", "BSE", "BFO", "MCX", "CDS", "NSE_INDEX", "BSE_INDEX"],
+        key=f"{key_prefix}_oa_exchange",
+    )
+    if not str(query or "").strip():
+        st.caption("Type a symbol to search OpenAlgo live. The cached master list is shown until you search.")
+        return _FALLBACK_MASTER
+
+    exch = "" if exchange == "All" else str(exchange)
+    try:
+        hits = cached_search_openalgo_symbols(host, key, str(query).strip(), exchange=exch)
+    except Exception:  # noqa: BLE001
+        hits = []
+    if not hits:
+        st.caption("OpenAlgo search is offline or returned no matches. Showing the cached master list.")
+        return _FALLBACK_MASTER
+
+    labels = [hit["label"] for hit in hits]
+    selected = st.selectbox("Select OpenAlgo instrument", labels, key=f"{key_prefix}_oa_inst")
+    for hit in hits:
+        if hit["label"] == selected:
+            return pd.Series(hit)
+    return pd.Series(hits[0])
+
+
+def render_instrument_selector(
+    master_df: pd.DataFrame,
+    key_prefix: str,
+    meta: dict | None = None,
+    broker: str | None = None,
+    auth_dict: dict | None = None,
+):
     """Filter the master list dynamically (asset class -> search -> select). Returns a row or None.
 
-    Uses the precomputed ``meta`` (per-class slices + uppercased search column) so it never
-    re-scans the full frame per rerun. Falls back to building meta on the fly if not supplied.
+    When ``broker`` is OpenAlgo and a search query is entered, instruments come from
+    OpenAlgo's live ``/api/v1/search``. An empty query or an offline host keeps the
+    cached master list. Uses the precomputed ``meta`` (per-class slices + uppercased
+    search column) so it never re-scans the full frame per rerun.
     """
+    if broker == "OpenAlgo":
+        picked = _render_openalgo_live_picker(key_prefix, auth_dict)
+        if picked is not _FALLBACK_MASTER:
+            return picked
     if meta is None:
         meta = build_master_meta(master_df)
     col_a, col_b = st.columns(2)
@@ -442,12 +586,38 @@ def render_instrument_selector(master_df: pd.DataFrame, key_prefix: str, meta: d
 
 def get_instrument_row(master_df: pd.DataFrame, symbol: str):
     """Resolve a tradingsymbol to a master-list row (prefers NSE_EQ)."""
+    if master_df is None or getattr(master_df, "empty", True):
+        return None
     res = master_df[master_df["tradingsymbol"] == symbol.strip().upper()]
     if not res.empty:
         if "segment" in res.columns and "NSE_EQ" in res["segment"].values:
             return res[res["segment"] == "NSE_EQ"].iloc[0]
         return res.iloc[0]
     return None
+
+
+def resolve_instrument_for_download(master_df: pd.DataFrame, symbol: str, *, broker: str | None = None, auth_dict: dict | None = None):
+    """Resolve a typed symbol for download.
+
+    OpenAlgo tries a live exact match from ``/api/v1/search`` first so broker-specific
+    symbols are not limited to the cached Upstox master. Offline or unmatched symbols
+    fall back to :func:`get_instrument_row`.
+    """
+    text = str(symbol or "").strip()
+    if broker == "OpenAlgo" and text and isinstance(auth_dict, dict):
+        host = str(auth_dict.get("host_url") or "").strip()
+        key = str(auth_dict.get("api_key") or "").strip()
+        if key:
+            try:
+                from quantdesk.brokers.openalgo import match_openalgo_instrument, search_openalgo_symbols
+
+                hits = search_openalgo_symbols(host, key, text)
+                picked = match_openalgo_instrument(hits, text)
+                if picked is not None:
+                    return pd.Series(picked)
+            except Exception:  # noqa: BLE001
+                pass
+    return get_instrument_row(master_df, text)
 
 
 def render_master_contract_controls(broker: str, key_prefix: str) -> None:

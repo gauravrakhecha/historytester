@@ -365,6 +365,15 @@ class OpenAlgoAdapter:
         """``POST /api/v1/tradebook``."""
         return self._auth_only_post("/api/v1/tradebook")
 
+    def intervals(self) -> dict[str, Any]:
+        """Supported history intervals via ``POST /api/v1/intervals``.
+
+        The body is ``{"apikey": ...}`` only. The key is never logged. Transport
+        and HTTP failures return ``{"status": "error", ...}`` and do not raise.
+        This does not place orders or toggle analyzer mode.
+        """
+        return self._auth_only_post("/api/v1/intervals")
+
     def analyzer_status(self) -> dict[str, Any]:
         """Analyzer / sandbox mode via ``POST /api/v1/analyzer``.
 
@@ -707,16 +716,25 @@ class OpenAlgoAdapter:
             if not sym:
                 continue
             lot_raw = item.get("lotsize") if item.get("lotsize") is not None else item.get("lot_size", 1)
+            tick = item.get("tick_size")
+            if tick is None:
+                tick = item.get("ticksize")
             normalized.append(
                 {
                     "tradingsymbol": sym,
                     "symbol": _clean_str(item.get("symbol")) or sym,
+                    "brsymbol": _clean_str(item.get("brsymbol")) or sym,
                     "exchange": _clean_str(item.get("exchange")) or payload.get("exchange", ""),
+                    "brexchange": _clean_str(item.get("brexchange")),
                     "name": _clean_str(item.get("name")) or sym,
                     "instrumenttype": _clean_str(
                         item.get("instrumenttype") or item.get("instrument_type")
                     ),
                     "lotsize": lot_raw,
+                    "token": _clean_str(item.get("token")),
+                    "tick_size": tick,
+                    "expiry": _clean_str(item.get("expiry")),
+                    "strike": item.get("strike"),
                 }
             )
         return normalized
