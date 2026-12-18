@@ -9,7 +9,16 @@ import os
 import pandas as pd
 import streamlit as st
 
-from quantdesk.brokers.openalgo import connection_mode_label, normalize_host_url, search_openalgo_symbols
+from quantdesk.brokers.openalgo import (
+    connection_mode_label,
+    format_openalgo_status_line,
+    get_cached_openalgo_intervals,
+    normalize_host_url,
+    openalgo_login_url,
+    ping_openalgo,
+    public_probe_info,
+    search_openalgo_symbols,
+)
 from quantdesk.core import settings_repo
 from quantdesk.data.catalog import build_catalog_df, dataset_choice_label, export_catalog_zip, top_up_entry
 from quantdesk.data.master_list import get_unified_master_list
@@ -201,16 +210,53 @@ def _render_openalgo_tab(ctx) -> None:
     ).strip()
 
     status = get_openalgo_status(oa_host, oa_key)
+    ping_ok = bool(status.get("ping_ok"))
+    reachable = bool(status.get("reachable"))
+    st.caption(format_openalgo_status_line(status, reachable=reachable, ping_ok=ping_ok, secret=oa_key))
 
     c_info, c_link, c_ref = st.columns([2, 2, 1])
     c_info.caption(f"Endpoint: `{status['host_url']}`")
     c_link.link_button(
-        "🌐 Open OpenAlgo Web/Desktop Login",
-        status["host_url"],
+        "🔗 Open OpenAlgo Login",
+        openalgo_login_url(status["host_url"]),
         width="stretch",
     )
-    if c_ref.button("🔄 Refresh Status", key="hub_oa_refresh_btn", width="stretch"):
+    if c_ref.button("🔄 Check Connection", key="hub_oa_check_btn", width="stretch"):
+        if oa_key:
+            ok, info = ping_openalgo(oa_host, oa_key)
+        else:
+            ok, info = False, {"message": "OpenAlgo API key is required."}
+        safe = public_probe_info(info, secret=oa_key)
+        st.session_state["openalgo_ping_info"] = safe
+        st.session_state["openalgo_ping_ok"] = bool(ok)
+        if ok and ctx.broker == "OpenAlgo":
+            st.session_state.auth_dict = {
+                "broker": "OpenAlgo",
+                "host_url": oa_host,
+                "api_key": oa_key,
+            }
+            st.session_state.pop("openalgo_last_error", None)
+        elif not ok:
+            st.session_state["openalgo_last_error"] = str(
+                safe.get("message") or safe.get("error") or "Could not connect to OpenAlgo."
+            )
+        if oa_key:
+            try:
+                get_cached_openalgo_intervals(oa_host, oa_key, refresh=True)
+            except Exception:  # noqa: BLE001
+                pass
         st.rerun()
+
+    if ping_ok and oa_key:
+        try:
+            iv_ok, labels, _iv_info = get_cached_openalgo_intervals(status["host_url"], oa_key)
+        except Exception:  # noqa: BLE001
+            iv_ok, labels = False, []
+        broker_name = status.get("broker") or "broker"
+        if iv_ok and labels:
+            st.caption(f"Supported intervals for {broker_name} via OpenAlgo: {', '.join(labels)}")
+        else:
+            st.caption("OpenAlgo intervals unavailable; using the default interval list.")
 
     k1, k2, k3, k4, k5 = st.columns(5)
     k1.metric("Reachable", "Yes" if status["reachable"] else "No")

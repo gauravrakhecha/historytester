@@ -67,8 +67,15 @@ def render(ctx):
         st.subheader("2. Settings")
         st.checkbox("Sanitize Corporate Actions (Splits, Bonuses, Dividends)", value=True, key="apply_corp_actions_bulk")
         st.session_state["apply_corp_actions"] = st.session_state.get("apply_corp_actions_bulk", True)
-        interval_options = ["1 Minute", "Day", "Custom (Minutes)"]
-        selected_intervals = st.multiselect("Intervals to Download", interval_options, default=["1 Minute"])
+        tf_state = C.openalgo_timeframe_state(ctx)
+        if tf_state.get("caption"):
+            st.caption(tf_state["caption"])
+        interval_options = tf_state["options"]
+        preferred = [item for item in ("1 Minute", "1Minute") if item in interval_options]
+        default_intervals = preferred or (interval_options[:1] if interval_options else [])
+        selected_intervals = st.multiselect(
+            "Intervals to Download", interval_options, default=default_intervals,
+        )
         custom_val = 1
         if "Custom (Minutes)" in selected_intervals:
             custom_val = st.number_input("Minutes for Custom", min_value=1, value=7)
@@ -90,7 +97,9 @@ def render(ctx):
                 success_count, fail_count, partial_count = 0, 0, 0
                 for i, sym in enumerate(raw_symbols):
                     status_area.text(f"⏳ ({i+1}/{len(raw_symbols)}) Async Fetching {sym}...")
-                    row = C.get_instrument_row(ctx.master_df, sym)
+                    row = C.resolve_instrument_for_download(
+                        ctx.master_df, sym, broker=ctx.broker, auth_dict=ctx.auth_dict,
+                    )
 
                     if row is not None:
                         apply_ca = st.session_state.get("apply_corp_actions", True)
