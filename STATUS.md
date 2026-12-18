@@ -1,8 +1,8 @@
 # CURRENT STATUS — QuantDesk v9.0
 
-**Package version:** **10.0.0** · Last git tag: `v9.0` · Handoff: [`RESUME_CONTEXT.md`](RESUME_CONTEXT.md) · Machine index: [`progress.json`](progress.json) · Guide: [`README.md`](README.md)
+**Package version:** **10.1.0** · Last git tag: `v9.0` · Handoff: [`RESUME_CONTEXT.md`](RESUME_CONTEXT.md) · Machine index: [`progress.json`](progress.json) · Guide: [`README.md`](README.md)
 
-Read [`docs/RELEASE_NOTES_v10.md`](docs/RELEASE_NOTES_v10.md) and [`docs/WALKTHROUGH.md`](docs/WALKTHROUGH.md). The sections below describe what shipped in the v9.0 tag.
+Read [`docs/RELEASE_NOTES_v10_1.md`](docs/RELEASE_NOTES_v10_1.md) and [`docs/WALKTHROUGH.md`](docs/WALKTHROUGH.md). v10 notes stay in [`docs/RELEASE_NOTES_v10.md`](docs/RELEASE_NOTES_v10.md). The sections below describe what shipped in the v9.0 tag.
 
 ---
 
