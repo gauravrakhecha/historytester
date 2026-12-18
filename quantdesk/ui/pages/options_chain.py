@@ -20,6 +20,64 @@ from quantdesk.data.saver import format_summary, primary_path, save_frame
 from quantdesk.ui import components as C
 
 
+_PREFERRED_UNDERLYINGS = ("NIFTY", "BANKNIFTY", "SENSEX")
+
+
+def option_underlyings(master_df: pd.DataFrame, candidates: pd.DataFrame) -> pd.DataFrame:
+    """Keep only candidate underlyings that actually have option (CE/PE) contracts.
+
+    Matches option rows' ``underlying_key`` to the candidate ``instrument_key`` (indices and
+    stocks), falling back to ``underlying_symbol``/``asset_symbol`` == ``tradingsymbol`` for
+    commodity/currency options, which carry no underlying key. If the master has no option
+    rows at all (e.g. offline fallback list) the candidates are returned unchanged.
+    """
+    if master_df is None or master_df.empty or candidates is None or candidates.empty:
+        return candidates
+    if "instrument_type" not in master_df.columns:
+        return candidates
+    itype = master_df["instrument_type"].fillna("").astype(str).str.upper()
+    opts = master_df[itype.isin(["CE", "PE"]) | itype.str.startswith("OPT")]
+    if opts.empty:
+        return candidates
+    keys: set[str] = set()
+    if "underlying_key" in opts.columns:
+        keys = {k for k in opts["underlying_key"].dropna().astype(str).str.strip() if k}
+    syms: set[str] = set()
+    for col in ("underlying_symbol", "asset_symbol"):
+        if col in opts.columns:
+            syms |= {s for s in opts[col].dropna().astype(str).str.strip().str.upper() if s}
+    mask = pd.Series(False, index=candidates.index)
+    keyed = pd.Series(False, index=candidates.index)
+    if keys and "instrument_key" in candidates.columns:
+        keyed = candidates["instrument_key"].astype(str).isin(keys)
+        mask |= keyed
+    if syms and "tradingsymbol" in candidates.columns:
+        by_sym = candidates["tradingsymbol"].astype(str).str.strip().str.upper().isin(syms)
+        # Symbol fallback is only for segments whose options carry no underlying_key
+        # (MCX / currency); index & equity rows must match by key so unrelated indices
+        # that merely share a name are not pulled in.
+        if "segment" in candidates.columns:
+            seg = candidates["segment"].fillna("").astype(str).str.upper()
+            no_key_segment = ~(seg.str.endswith("_EQ") | seg.str.endswith("_INDEX"))
+        else:
+            no_key_segment = ~keyed
+        mask |= by_sym & no_key_segment
+    # An empty result is legitimate (e.g. a search that only matched non-F&O names), so it is
+    # returned as-is; callers only reach here when the master does carry option rows.
+    return candidates[mask]
+
+
+def default_underlying_index(candidates: pd.DataFrame) -> int:
+    """Index of NIFTY (then BANKNIFTY, SENSEX) in the candidate list, else 0."""
+    if candidates is None or candidates.empty or "tradingsymbol" not in candidates.columns:
+        return 0
+    syms = candidates["tradingsymbol"].astype(str).str.strip().str.upper().tolist()
+    for pref in _PREFERRED_UNDERLYINGS:
+        if pref in syms:
+            return syms.index(pref)
+    return 0
+
+
 def render(ctx):
     st.title("📉 Options Chain Historical Data")
     if ctx.broker != "Upstox":
@@ -40,6 +98,7 @@ def render(ctx):
 
             if type_filter in ["Commodity", "Currency"]:
                 if not filtered_df.empty:
+                    filtered_df = option_underlyings(master_df, filtered_df)
                     unique_names = sorted(filtered_df["tradingsymbol"].dropna().unique().tolist())
                     selected_name_root = st.selectbox("Symbol", unique_names)
                     proxy_rows = filtered_df[filtered_df["tradingsymbol"] == selected_name_root]
@@ -55,12 +114,22 @@ def render(ctx):
                 search_q = st.text_input("Search Underlying (e.g. NIFTY, RELIANCE)", key="opt_search")
                 if search_q:
                     filtered_df = filtered_df[filtered_df["tradingsymbol"].str.contains(search_q.upper(), na=False)]
+                filtered_df = option_underlyings(master_df, filtered_df)
                 if filtered_df.empty:
                     st.warning("No instruments found.")
                 else:
+                    default_idx = default_underlying_index(filtered_df)
                     if len(filtered_df) > 100:
-                        filtered_df = filtered_df.head(100)
-                    selected_label = st.selectbox("Select Underlying", filtered_df["label"].tolist())
+                        # keep the default underlying visible even if it sits past row 100
+                        head = filtered_df.head(100)
+                        if default_idx >= 100:
+                            head = pd.concat([filtered_df.iloc[[default_idx]], head])
+                        filtered_df = head
+                        default_idx = default_underlying_index(filtered_df)
+                    selected_label = st.selectbox(
+                        "Select Underlying", filtered_df["label"].tolist(), index=default_idx,
+                        help="Only underlyings that have option contracts in the master contract are listed.",
+                    )
                     row = filtered_df[filtered_df["label"] == selected_label].iloc[0]
                     selected_instrument_key = row["instrument_key"]
                     selected_symbol_name = row["tradingsymbol"]

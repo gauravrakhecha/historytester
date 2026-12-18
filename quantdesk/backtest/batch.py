@@ -136,7 +136,11 @@ def save_batch_to_db(
             "strategy_name": strategy_label, "symbol": res["File"], "timeframe": "Batch",
             "start_date": res.get("Start Date", ""), "end_date": res.get("End Date", ""),
             "parameters": "{}",
-            "return_pct": res["Return [%]"], "max_drawdown_pct": res["Max. Drawdown [%]"],
+            # Return [%] is already net of in-sim charges; return_pct stores the gross figure
+            "return_pct": db.gross_return_before_charges(
+                res["Return [%]"], res.get("Total Charges"), res.get("Initial Capital [₹]"),
+            ) if res.get("Total Charges") is not None else res["Return [%]"],
+            "max_drawdown_pct": res["Max. Drawdown [%]"],
             "win_rate_pct": res["Win Rate [%]"], "num_trades": res["Total Trades"],
             "sharpe_ratio": res["Sharpe Ratio"], "plot_file": "none",
             "full_stats": "{}", "strategy_config": strat_config_json,

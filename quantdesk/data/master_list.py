@@ -33,19 +33,75 @@ except Exception:  # noqa: BLE001
     pass
 
 
+_CACHE_SCHEMA = 2  # v2 = OpenAlgo-style complete.json.gz master with [segment] labels
+_UPSTOX_COMPLETE_URL = "https://assets.upstox.com/market-quote/instruments/exchange/complete.json.gz"
+# Fallback only if complete.json.gz is unavailable (NSE_COM deliberately excluded, as OpenAlgo does).
+_UPSTOX_FALLBACK_URLS = [
+    "https://assets.upstox.com/market-quote/instruments/exchange/NSE.json.gz",
+    "https://assets.upstox.com/market-quote/instruments/exchange/NSE_FO.json.gz",
+    "https://assets.upstox.com/market-quote/instruments/exchange/BSE.json.gz",
+    "https://assets.upstox.com/market-quote/instruments/exchange/MCX.json.gz",
+    "https://assets.upstox.com/market-quote/instruments/exchange/NCD_FO.json.gz",
+]
+_UPSTOX_SOURCE_BROKERS = ("Upstox", "OpenAlgo")
+
+
+def _cache_path(broker: str):
+    return _CACHE_DIR / f"master_{broker}.parquet"
+
+
+def _meta_path(broker: str):
+    return _CACHE_DIR / f"master_{broker}.meta.json"
+
+
+def _read_meta(broker: str) -> dict:
+    import json
+    try:
+        data = json.loads(_meta_path(broker).read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def _write_meta(broker: str, df: pd.DataFrame, source: str) -> None:
+    import datetime as _dt
+    import json
+    try:
+        meta = {
+            "schema": _CACHE_SCHEMA,
+            "source": source,
+            "count": int(len(df)),
+            "updated_at": _dt.datetime.now().astimezone().isoformat(timespec="seconds"),
+            "segments": {str(k): int(v) for k, v in df["segment"].value_counts().items()}
+            if "segment" in df.columns else {},
+            "duplicates_removed": int(df.attrs.get("duplicates_removed", 0) or 0),
+            "raw_rows": int(df.attrs.get("raw_rows", len(df)) or len(df)),
+        }
+        _meta_path(broker).write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def _disk_load(broker: str):
-    p = _CACHE_DIR / f"master_{broker}.parquet"
+    p = _cache_path(broker)
     try:
         if p.exists() and (_time.time() - p.stat().st_mtime) < _DISK_TTL:
+            # Upstox-derived caches written by older versions (6 files, NSE_COM, no segment
+            # badge) are stale for the new schema — refetch once so labels are consistent.
+            if broker in _UPSTOX_SOURCE_BROKERS and _read_meta(broker).get("schema") != _CACHE_SCHEMA:
+                return None
             return pd.read_parquet(p)
     except Exception:  # noqa: BLE001
         return None
     return None
 
 
-def _disk_save(broker: str, df: pd.DataFrame) -> None:
+def _disk_save(broker: str, df: pd.DataFrame, source: str | None = None) -> None:
     try:
-        df.to_parquet(_CACHE_DIR / f"master_{broker}.parquet")
+        df.to_parquet(_cache_path(broker))
+        if source is None:
+            source = _UPSTOX_COMPLETE_URL if broker in _UPSTOX_SOURCE_BROKERS else "broker instruments"
+        _write_meta(broker, df, source)
     except Exception:  # noqa: BLE001
         pass
 
@@ -156,39 +212,89 @@ def get_dhan_exchange_segment(exch, inst) -> str:
     return "NSE_EQ"
 
 
+def _clean_upstox_master(df: pd.DataFrame) -> pd.DataFrame:
+    """OpenAlgo-style clean-up of the raw Upstox instrument dump.
+
+    * drop ``NSE_COM`` (OpenAlgo filters it out too) and rows without an instrument key/symbol,
+    * deduplicate on ``instrument_key`` (keep first),
+    * normalise ``trading_symbol`` -> ``tradingsymbol`` (stripped),
+    * keep lot_size / tick_size / expiry / strike_price / segment / exchange / instrument_type /
+      underlying_symbol untouched,
+    * add ``openalgo_exchange`` via the same segment map OpenAlgo uses,
+    * build a ``label`` carrying the segment badge so NSE/BSE listings are never ambiguous.
+    """
+    raw_rows = int(len(df))
+    if df.empty:
+        return df
+    if "trading_symbol" in df.columns and "tradingsymbol" not in df.columns:
+        df = df.rename(columns={"trading_symbol": "tradingsymbol"})
+    elif "trading_symbol" in df.columns:
+        df = df.drop(columns={"trading_symbol"})
+    for col in ("instrument_key", "tradingsymbol"):
+        if col not in df.columns:
+            return pd.DataFrame()
+    if "segment" not in df.columns:
+        df["segment"] = ""
+    df["instrument_key"] = df["instrument_key"].fillna("").astype(str).str.strip()
+    df["tradingsymbol"] = df["tradingsymbol"].fillna("").astype(str).str.strip()
+    seg = df["segment"].fillna("").astype(str).str.strip()
+    df["segment"] = seg
+    keep = (seg.str.upper() != "NSE_COM") & (df["instrument_key"] != "") & (df["tradingsymbol"] != "")
+    keep &= ~df["instrument_key"].str.lower().isin(["nan", "none"])
+    keep &= ~df["tradingsymbol"].str.lower().isin(["nan", "none"])
+    df = df[keep]
+    before = len(df)
+    df = df.drop_duplicates(subset=["instrument_key"], keep="first").reset_index(drop=True)
+    duplicates_removed = int(before - len(df))
+
+    if "name" not in df.columns:
+        df["name"] = df["tradingsymbol"]
+    name = df["name"].fillna("").astype(str).str.strip()
+    name = name.where(~name.str.lower().isin(["nan", "none"]), "")
+    badge = df["segment"].where(df["segment"] != "", df.get("exchange", pd.Series("", index=df.index)).fillna("").astype(str))
+    label = df["tradingsymbol"] + " [" + badge + "]"
+    df["label"] = label.where(name == "", label + " — " + name)
+    df["asset_class"] = _upstox_classes_vec(df)
+    df["openalgo_exchange"] = _assign_openalgo_exchange(df)
+    df.attrs["raw_rows"] = raw_rows
+    df.attrs["duplicates_removed"] = duplicates_removed
+    return df
+
+
+def _fetch_upstox_json(url: str) -> pd.DataFrame | None:
+    try:
+        resp = requests.get(url, headers=_HEADERS, timeout=60)
+        if resp.status_code == 200 and resp.content:
+            return pd.read_json(io.BytesIO(resp.content), compression="gzip")
+        log.warning("Master contract fetch %s returned HTTP %s", url, resp.status_code)
+    except Exception as e:  # noqa: BLE001
+        log.warning("Master contract fetch failed for %s: %s", url, e)
+    return None
+
+
+def _download_upstox_master() -> tuple[pd.DataFrame, str]:
+    """Download Upstox's single complete master contract (fallback: per-exchange files)."""
+    raw = _fetch_upstox_json(_UPSTOX_COMPLETE_URL)
+    source = _UPSTOX_COMPLETE_URL
+    if raw is None or raw.empty:
+        frames = [f for f in (_fetch_upstox_json(u) for u in _UPSTOX_FALLBACK_URLS) if f is not None]
+        raw = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
+        source = "per-exchange Upstox files (fallback)"
+    if raw is None or raw.empty:
+        return pd.DataFrame(), source
+    return _clean_upstox_master(raw), source
+
+
 def _load_upstox_master() -> pd.DataFrame:
-    """Load the public Upstox NSE/NFO/BSE/MCX/CDS instrument directory (disk-cached 24h)."""
+    """Load the public Upstox master contract (complete.json.gz), disk-cached for 24h."""
     cached = _disk_load("Upstox")
     if cached is not None and not cached.empty:
         return cached
-
-    master_frames = []
-    urls = [
-        "https://assets.upstox.com/market-quote/instruments/exchange/NSE.json.gz",
-        "https://assets.upstox.com/market-quote/instruments/exchange/NSE_FO.json.gz",
-        "https://assets.upstox.com/market-quote/instruments/exchange/BSE.json.gz",
-        "https://assets.upstox.com/market-quote/instruments/exchange/MCX.json.gz",
-        "https://assets.upstox.com/market-quote/instruments/exchange/NCD_FO.json.gz",
-        "https://assets.upstox.com/market-quote/instruments/exchange/NSE_COM.json.gz",
-    ]
-    for url in urls:
-        try:
-            resp = requests.get(url, headers=_HEADERS, timeout=30)
-            if resp.status_code == 200:
-                master_frames.append(
-                    pd.read_json(io.BytesIO(resp.content), compression="gzip")
-                )
-        except Exception as e:  # noqa: BLE001
-            log.warning("Master list fetch failed for %s: %s", url, e)
-    if master_frames:
-        df = pd.concat(master_frames, ignore_index=True)
-        if "trading_symbol" in df.columns:
-            df = df.rename(columns={"trading_symbol": "tradingsymbol"})
-        df["label"] = df["tradingsymbol"] + " (" + df.get("name", "") + ")"
-        df["asset_class"] = _upstox_classes_vec(df)  # vectorised (was apply, axis=1)
+    df, source = _download_upstox_master()
+    if not df.empty:
         _disk_save("Upstox", df)
-        return df
-    return pd.DataFrame()
+        _write_meta("Upstox", df, source)
+    return df
 
 
 def _openalgo_fallback_master() -> pd.DataFrame:
@@ -252,6 +358,7 @@ def get_unified_master_list(broker: str) -> pd.DataFrame:
             df = base_df.copy()
             df["openalgo_exchange"] = _assign_openalgo_exchange(df)
             _disk_save(broker, df)
+            _write_meta(broker, df, _read_meta("Upstox").get("source") or _UPSTOX_COMPLETE_URL)
             return df
         return _openalgo_fallback_master()
 
@@ -296,4 +403,89 @@ def get_unified_master_list(broker: str) -> pd.DataFrame:
         except Exception as e:  # noqa: BLE001
             log.error("Dhan Master Error: %s", e)
 
+    return pd.DataFrame()
+
+
+def _clear_memory_cache() -> None:
+    """Drop the in-process master cache (``cache_resource``/lru fallback both expose cache_clear)."""
+    for attr in ("clear", "cache_clear"):
+        fn = getattr(get_unified_master_list, attr, None)
+        if callable(fn):
+            try:
+                fn()
+            except Exception:  # noqa: BLE001
+                pass
+
+
+get_unified_master_list.clear = _clear_memory_cache  # type: ignore[attr-defined]
+
+
+def _delete_disk_cache(broker: str) -> None:
+    for p in (_cache_path(broker), _meta_path(broker)):
+        try:
+            if p.exists():
+                p.unlink()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def get_master_contract_info(broker: str) -> dict:
+    """Return ``{"exists", "updated_at", "count", "source"}`` for a broker's cached master."""
+    import datetime as _dt
+    p = _cache_path(broker)
+    if not p.exists():
+        return {"exists": False, "updated_at": None, "count": 0, "source": ""}
+    meta = _read_meta(broker)
+    updated = meta.get("updated_at") or _dt.datetime.fromtimestamp(p.stat().st_mtime).astimezone().isoformat(timespec="seconds")
+    count = meta.get("count")
+    if count is None:
+        try:
+            count = int(len(pd.read_parquet(p, columns=["tradingsymbol"])))
+        except Exception:  # noqa: BLE001
+            count = 0
+    source = meta.get("source") or ("legacy Upstox master (6 files)" if broker in _UPSTOX_SOURCE_BROKERS else "broker instruments")
+    info = {"exists": True, "updated_at": updated, "count": int(count), "source": source}
+    if meta.get("segments"):
+        info["segments"] = meta["segments"]
+    if "duplicates_removed" in meta:
+        info["duplicates_removed"] = meta["duplicates_removed"]
+    return info
+
+
+def refresh_master_contract(broker: str) -> pd.DataFrame:
+    """Force a fresh master-contract download for ``broker`` and replace the caches.
+
+    The previous cache is only replaced when the fresh download succeeds, so a network
+    failure never leaves the app without an instrument list.
+    """
+    _clear_memory_cache()
+    if broker in _UPSTOX_SOURCE_BROKERS:
+        df, source = _download_upstox_master()
+        if df.empty:
+            log.warning("Master contract refresh failed for %s; keeping previous cache.", broker)
+            return _disk_load_any(broker)
+        _delete_disk_cache("Upstox")
+        _delete_disk_cache("OpenAlgo")
+        _disk_save("Upstox", df)
+        _write_meta("Upstox", df, source)
+        if broker == "OpenAlgo":
+            df = df.copy()
+            df["openalgo_exchange"] = _assign_openalgo_exchange(df)
+            _disk_save("OpenAlgo", df)
+            _write_meta("OpenAlgo", df, source)
+        _clear_memory_cache()
+        return df
+    _delete_disk_cache(broker)
+    return get_unified_master_list(broker)
+
+
+def _disk_load_any(broker: str) -> pd.DataFrame:
+    """Read the on-disk cache ignoring TTL (used to keep the old list after a failed refresh)."""
+    for b in (broker, "Upstox"):
+        p = _cache_path(b)
+        try:
+            if p.exists():
+                return pd.read_parquet(p)
+        except Exception:  # noqa: BLE001
+            continue
     return pd.DataFrame()

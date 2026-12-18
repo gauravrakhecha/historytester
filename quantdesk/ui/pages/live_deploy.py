@@ -145,11 +145,34 @@ def _render_book_tab(payload: dict[str, Any], nested_keys: tuple[str, ...], empt
     st.dataframe(pd.DataFrame(rows), width="stretch", hide_index=True)
 
 
+def _connected_broker_name(oa_host: str, oa_key: str) -> str:
+    """Broker name (e.g. ``upstox``) reported by the OpenAlgo ping. Read-only; cached per host/key."""
+    if not oa_key:
+        return ""
+    ck = "_ld_broker_name_cache"
+    cached = st.session_state.get(ck)
+    if isinstance(cached, dict) and cached.get("host") == oa_host and cached.get("key") == oa_key:
+        return str(cached.get("broker") or "")
+    broker = ""
+    try:
+        from quantdesk.brokers.openalgo import ping_openalgo
+
+        _ok, info = ping_openalgo(oa_host, oa_key, timeout=3.0)
+        broker = str((info or {}).get("broker") or "")
+    except Exception:  # noqa: BLE001
+        broker = ""
+    st.session_state[ck] = {"host": oa_host, "key": oa_key, "broker": broker}
+    return broker
+
+
 def _render_telemetry_tab(ctx, oa_host: str, oa_key: str) -> None:
     """Tab 1: OpenAlgo Account KPIs and Position/Order/Trade books."""
     c_ep, c_ref = st.columns([3, 1])
-    c_ep.caption(f"OpenAlgo Endpoint: `{oa_host}`")
+    endpoint_caption = c_ep.empty()
+    endpoint_caption.caption(f"OpenAlgo Endpoint: `{oa_host}`")
     refresh_clicked = c_ref.button("🔄 Refresh Telemetry", key="ld_refresh_btn", width="stretch")
+    if refresh_clicked:
+        st.session_state.pop("_ld_broker_name_cache", None)
 
     if not oa_key:
         st.info(
@@ -204,6 +227,12 @@ def _render_telemetry_tab(ctx, oa_host: str, oa_key: str) -> None:
         mode_label = "Paper"
     else:
         mode_label = "Live"
+
+    # Connected broker name from the (cached) read-only OpenAlgo ping — display only.
+    broker_name = _connected_broker_name(oa_host, oa_key)
+    endpoint_caption.caption(
+        f"OpenAlgo Endpoint: `{oa_host}` · Broker: **{broker_name or 'unknown'}** · Mode: **{mode_label}**"
+    )
 
     k1, k2, k3, k4 = st.columns(4)
     k1.metric("Available Cash", _format_inr(avail_cash))

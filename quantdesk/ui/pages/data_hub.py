@@ -300,6 +300,7 @@ def _render_openalgo_tab(ctx) -> None:
 def render(ctx) -> None:
     """Render the Data Hub & OpenAlgo Companion page."""
     st.title("📡 Data Hub & OpenAlgo")
+    C.render_master_contract_controls(ctx.broker, "data_hub")
     tab_catalog, tab_openalgo = st.tabs(
         ["📦 Data Coverage Catalog & Incremental Top-Up", "🔌 OpenAlgo Companion & Live Search"]
     )

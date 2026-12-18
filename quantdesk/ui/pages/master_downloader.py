@@ -16,6 +16,7 @@ from quantdesk.ui import components as C
 def render(ctx):
     st.title("🗃️ Master Data Downloader & Converter")
     st.markdown("**⚡ Async Engine Active** | Downloads comprehensive 1-min data and instantly splits it into customized timeframes.")
+    C.render_master_contract_controls(ctx.broker, "master_dl")
 
     col1, col2 = st.columns([1, 1])
     with col1:

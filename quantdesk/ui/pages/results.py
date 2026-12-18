@@ -51,6 +51,54 @@ def _equity_series_from_json(blob) -> pd.Series | None:
         return None
 
 
+def _initial_capital_from_stats(blob) -> float | None:
+    try:
+        data = json.loads(blob) if blob else {}
+        for key in ("Initial Capital [₹]", "Initial Capital [$]", "initial_capital", "ending_equity"):
+            if isinstance(data, dict) and key in data and key != "ending_equity":
+                v = float(data[key])
+                return v if v > 0 else None
+    except Exception:
+        pass
+    return None
+
+
+def reconcile_gross_net(return_pct, net_return_pct, total_charges, initial_capital):
+    """Return (gross, net) for display.
+
+    Runs saved before this fix stored the engine's ``Return [%]`` (already NET of in-sim India
+    charges) in ``return_pct``, so gross == net even though charges were recorded. When the
+    stored gross equals the net but charges are non-zero, rebuild gross = net + charges/capital.
+    """
+    def _f(v):
+        try:
+            if v is None or pd.isna(v):
+                return None
+            return float(v)
+        except (TypeError, ValueError):
+            return None
+    gross, net, ch = _f(return_pct), _f(net_return_pct), _f(total_charges)
+    if net is None:
+        return gross, None
+    if gross is None:
+        gross = net
+    cap = _f(initial_capital)
+    if ch and abs(ch) > 0 and abs(gross - net) <= 0.005 and cap and cap > 0:  # legacy return_pct may be rounded to 3 dp
+        gross = net + ch / cap * 100.0
+    return gross, net
+
+
+def _trades_from_json(blob) -> pd.DataFrame | None:
+    if not blob:
+        return None
+    try:
+        rows = json.loads(blob)
+        df = pd.DataFrame(rows)
+        return df if not df.empty else None
+    except Exception:
+        return None
+
+
 def render(ctx):
     st.header("📊 Backtest Results Database")
     with connect() as conn:
@@ -69,6 +117,19 @@ def render(ctx):
         if df.empty:
             st.info("No backtests run yet.")
             return
+
+        # Legacy rows stored the net (charge-inclusive) engine return in return_pct; rebuild gross.
+        caps = {}
+        with connect() as c0:
+            for rid, fs in c0.execute("SELECT id, full_stats FROM backtests").fetchall():
+                caps[int(rid)] = _initial_capital_from_stats(fs)
+        if "net_return_pct" in df.columns:
+            fixed = [
+                reconcile_gross_net(r.get("return_pct"), r.get("net_return_pct"), r.get("total_charges"),
+                                    caps.get(int(r["id"])))
+                for _, r in df.iterrows()
+            ]
+            df["return_pct"] = [g for g, _ in fixed]
 
         for col in df.select_dtypes(include=["float"]).columns:
             df[col] = df[col].round(3)
@@ -96,7 +157,7 @@ def render(ctx):
                     if s is not None:
                         curves[f"#{rid}"] = s
             if curves:
-                st.plotly_chart(equity_overlay(curves), width="stretch")
+                st.plotly_chart(equity_overlay(curves), width="stretch", key="results_compare_equity")
             else:
                 st.caption("No stored equity curves for the selected runs (run new backtests to populate).")
 
@@ -115,7 +176,8 @@ def render(ctx):
         st.caption("🟢 healthy · 🟡 caution · 🔴 warning. Rules of thumb: Sharpe >1 good / >2 excellent; "
                    "SQN >2.5 good; Profit Factor >1.5; keep Max Drawdown shallow.")
         if run.get("net_return_pct") is not None and not pd.isna(run.get("net_return_pct")):
-            gross, net, bh = run.get("return_pct"), run.get("net_return_pct"), run.get("buy_hold_return_pct")
+            gross, net = run.get("return_pct"), run.get("net_return_pct")
+            bh = run.get("buy_hold_return_pct")
             msg = f"After real India charges, this run returned **{net:g}%** (gross {gross:g}%)."
             if bh is not None and not pd.isna(bh):
                 verdict = "beat" if (net or 0) > (bh or 0) else "trailed"
@@ -126,9 +188,42 @@ def render(ctx):
 
         with connect() as conn2:
             res = conn2.execute(
-                "SELECT strategy_config, dataset_hash, config_hash, strategy_hash, code_hash, segment "
+                "SELECT strategy_config, dataset_hash, config_hash, strategy_hash, code_hash, segment, "
+                "equity_curve_json, trades_json "
                 "FROM backtests WHERE id=?", (run_id,)
             ).fetchone()
+
+        # --- per-run equity curve + India tax breakdown export ---
+        st.markdown(f"##### 📈 Equity curve — run #{run_id}")
+        eq_series = _equity_series_from_json(res[6] if res else None)
+        if eq_series is not None and len(eq_series):
+            st.plotly_chart(equity_overlay({f"#{run_id}": eq_series}), width="stretch", key=f"results_run_equity_{run_id}")
+        else:
+            st.caption(
+                "No stored equity curve for this run — it predates equity-curve storage or the curve "
+                "could not be saved. Run a new backtest to populate it."
+            )
+        trades_saved = _trades_from_json(res[7] if res else None)
+        if trades_saved is not None:
+            try:
+                from quantdesk.backtest import metrics as _metrics
+                tax_df = _metrics.tax_breakdown(trades_saved, (res[5] if res else None) or "Equity Intraday")
+                st.download_button(
+                    label="🧾 India Tax Breakdown (CSV)",
+                    data=tax_df.to_csv(index=False).encode("utf-8"),
+                    file_name=f"india_tax_breakdown_run_{run_id}.csv",
+                    mime="text/csv",
+                    key=f"results_tax_csv_{run_id}",
+                    help="Per-trade STT / stamp / exchange / SEBI / brokerage / GST with gross vs net P&L.",
+                )
+            except Exception as _e:  # noqa: BLE001 - export must never crash the page
+                st.caption(f"Tax export unavailable: {_e}")
+        else:
+            st.caption(
+                "🧾 India Tax Breakdown (CSV) unavailable — this run has no saved trade log "
+                "(runs saved before trade-log storage, or runs with no trades)."
+            )
+
         if res:
             with st.expander("🛠️ Strategy configuration & reproducibility", expanded=False):
                 h1, h2 = st.columns(2)
