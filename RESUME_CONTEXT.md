@@ -2,7 +2,7 @@
 
 **As of:** 2026-11-27 · **Tagged version: v9.0.0** · Companions: [`README.md`](README.md) · [`STATUS.md`](STATUS.md) · [`ARCHITECTURE.md`](ARCHITECTURE.md) · [`progress.json`](progress.json)
 
-`main` has moved past this handoff. The package version is **10.0.0**. Notes: [`docs/RELEASE_NOTES_v10.md`](docs/RELEASE_NOTES_v10.md). The rest of this file is the v9.0 handoff and is kept as history.
+`main` has moved past this handoff. The package version is **10.1.0**. Notes: [`docs/RELEASE_NOTES_v10_1.md`](docs/RELEASE_NOTES_v10_1.md). The rest of this file is the v9.0 handoff and is kept as history.
 
 ---
 

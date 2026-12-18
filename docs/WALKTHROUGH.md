@@ -4,7 +4,7 @@ A page-by-page guide to the Streamlit app on `main`. Radio labels match `NAV` in
 
 This guide matches the code. It does not invent results. Where a number is a seed default, it is the default in `quantdesk/costs/trading_rules.py`, `quantdesk/costs/india.py`, or `quantdesk/config.py`.
 
-The installed package version is **10.0.0**. See [RELEASE_NOTES_v10.md](RELEASE_NOTES_v10.md). This guide does not create a git tag.
+The installed package version is **10.1.0**. See [RELEASE_NOTES_v10_1.md](RELEASE_NOTES_v10_1.md). v10 notes stay in [RELEASE_NOTES_v10.md](RELEASE_NOTES_v10.md). This guide does not create a git tag.
 
 Related notes:
 
@@ -23,7 +23,7 @@ pip install -r requirements.txt
 streamlit run app_main.py
 ```
 
-On Windows, `install.bat` then `run.bat` does the same with `uv` and prints a v10.0 banner.
+On Windows, `install.bat` then `run.bat` does the same with `uv` and prints a v10.1.0 banner.
 
 Open the URL Streamlit prints (port 8501 unless you change it). You should see a sidebar titled **Broker Setup** and a **Navigation** radio with 16 entries. No broker login is required for research pages.
 
@@ -47,7 +47,7 @@ python -m pytest tests/ -q
 python tests/verify_app.py
 ```
 
-On 2026-12-17 that pytest command reported 257 passed, 67 skipped, 0 failed. The skips are data-backed tests. Point `QUANTDESK_TEST_CSV` at a RELIANCE-style OHLCV CSV if you want them to run. The fallback path in `tests/conftest.py` is not shipped in git.
+On 2026-12-18, package 10.1.0, that pytest command reported 304 passed, 67 skipped, 0 failed (Python 3.12.3, pandas 3.1.2). The 10.0.0 run on 2026-12-17 was 257 passed, 67 skipped, 0 failed. The skips are data-backed tests. Point `QUANTDESK_TEST_CSV` at a RELIANCE-style OHLCV CSV if you want them to run. The fallback path in `tests/conftest.py` is not shipped in git.
 
 `verify_app.py` renders every page. With an empty download log it cannot click **Run Backtest**, because that button is created only after a file is selected.
 
@@ -210,7 +210,13 @@ Charge JSON and instrument CSV exports are separate and also do not contain brok
 
 Radio: **Master Data Downloader**. Heading: **Master Data Downloader & Converter**.
 
-Log in first. The page loads the broker master list once per session. Pick an asset class and symbols, set the date range and timeframes, and click **Download Master & Extract Timeframes**. Files go to the Parquet folder from Settings (and CSV if the format includes CSV). A failed chunk is reported. The saved name uses the range that actually came back, not only the range you asked for.
+Log in first. The page loads the broker master list once per session. Upstox and OpenAlgo share the public Upstox contract `complete.json.gz` (`https://assets.upstox.com/market-quote/instruments/exchange/complete.json.gz`). If that download fails, the loader reads the per-exchange files `NSE.json.gz`, `NSE_FO.json.gz`, `BSE.json.gz`, `MCX.json.gz`, and `NCD_FO.json.gz`. `NSE_COM` rows and rows with a blank instrument key or symbol are dropped. Duplicate `instrument_key` values keep the first row. Each label is `SYMBOL [segment]`. A non-empty instrument name is appended after an em dash, so an NSE listing and a BSE listing of the same symbol stay distinct. The cleaned list is written under `.master_cache/` and reused for 24 hours.
+
+The caption under the title shows the valid instrument count, the last update time, and the source (`complete.json.gz` when that file was used). **Refresh Master Contract** downloads the public file again and clears the session copy. The same control is at the top of Data Hub. It refreshes instruments only.
+
+Pick an asset class and symbols, set the date range and timeframes, and click **Download Master & Extract Timeframes**. Files go to the Parquet folder from Settings (and CSV if the format includes CSV). A failed chunk is reported. The saved name uses the range that actually came back, not only the range you asked for.
+
+When the sidebar broker is **OpenAlgo** and `POST /api/v1/intervals` succeeds, **Timeframes** is a multiselect of that broker's labels (`1m` shown as `1Minute`, `1h` and `60m` as `1Hour`, `D` as `1Day`, `W` as `1Week`, `M` as `1Month`, and any other code the broker returns that QuantDesk can name). The list is cached per host and API-key fingerprint and refreshes on **Check Connection**. If the host is unreachable or returns no intervals, the page keeps **Specific Timeframes** (comma-separated minutes) and **Continuous Range**, and the caption says the default interval list is in use. The instrument box is the live search described under Single Instrument Data. History for a searched row uses that row's `symbol` and `openalgo_exchange`. Upstox on this page still uses the cached master and the minute timeframe controls. Zerodha and Dhan fetchers are unchanged.
 
 ### Single Instrument Data
 
@@ -218,15 +224,21 @@ Heading: **Single Instrument Async Download ({broker})**.
 
 Search the master list, set dates, and click **Fetch Fast**. A download button appears for the file that was written.
 
+With **OpenAlgo** selected, **Search OpenAlgo symbol** and **Exchange** (`All`, `NSE`, `NFO`, `BSE`, `BFO`, `MCX`, `CDS`, `NSE_INDEX`, `BSE_INDEX`) call `POST /api/v1/search`. Pick a hit and **Fetch Fast** downloads that symbol on its `openalgo_exchange`. A blank query, an offline host, or a search with no rows keeps the cached master list (asset class, ticker search, then select). **Interval** lists the broker's `/api/v1/intervals` labels when that call succeeds. A failed or empty interval response leaves the choices at `1 Minute`, `Day`, and `Custom (Minutes)`. A live list captions the broker name. The fallback captions that the default interval list is in use.
+
 ### Bulk Data Downloader
 
 Heading: **Bulk Data Downloader**.
 
 Build a symbol list, optionally **Save Template**, and click **Start Bulk Async Download**. Incomplete symbols are counted separately from successes.
 
+With **OpenAlgo** selected, each typed symbol is looked up with `POST /api/v1/search` before the cached master. Only an exact symbol match is taken from the search, and that row is downloaded on its `openalgo_exchange`. Any other result uses the cached master row for that ticker. **Intervals to Download** uses the live interval list. A failed or empty interval response leaves the choices at `1 Minute`, `Day`, and `Custom (Minutes)`.
+
 ### Options Chain (Upstox)
 
-Heading: **Options Chain Historical Data**. This page is Upstox-only in the sense that it calls Upstox expiry and contract helpers with the sidebar access token. OpenAlgo history for underlyings is the Data Hub and the other downloaders, not this chain page.
+Heading: **Options Chain Historical Data**. This page calls Upstox expiry and contract helpers with the sidebar access token. Switch the sidebar broker to **Upstox**. Another broker shows a notice and the page stops. OpenAlgo history for underlyings is the Data Hub and the other downloaders.
+
+**Asset Class** is Index, Stock, ETF, Commodity, or Currency. The underlying list keeps names that have CE or PE contracts in the master (`instrument_type` of `CE`, `PE`, or a type starting with `OPT`). Index and equity rows match the option's `underlying_key` to the candidate `instrument_key`. Commodity and currency rows, which have no underlying key, match `underlying_symbol` or `asset_symbol` to the candidate symbol. If the master contains no option rows, the unfiltered candidates stay. With an empty search the select box opens on **NIFTY** when that name is in the filtered list, otherwise **BANKNIFTY**, otherwise **SENSEX**, otherwise the first row. The help text on the box states that only underlyings with option contracts are listed.
 
 Search an underlying (the placeholder says `NIFTY, RELIANCE`), choose an expiry, click **Fetch Option Chain**, then **Download & Extract Timeframes**. Changing the underlying or expiry clears the previous chain so you do not save the wrong contracts. A ZIP button is **Download Generated ZIP**.
 
@@ -238,6 +250,8 @@ Heading: **Local Offline Data Converter**.
 
 Point it at CSV or Parquet you already have. Timestamps may be `+05:30` or naive IST. The loader normalizes them to tz-naive IST. Click **Start Offline Batch Conversion**. No broker call is made.
 
+The green completion line names the destination and the count of **unique output files** written. When two sources resolve to one path (a CSV and a Parquet copy of the same series in 1:1 mode, or repeated resample writes), the same line adds how many source files were read and how many duplicate writes merged into that output.
+
 ### Download Logs
 
 Heading: **Download History Log**.
@@ -248,14 +262,20 @@ Lists `downloads_log`. **Refresh Logs** re-reads the database. The Backtester's 
 
 Heading: **Data Hub & OpenAlgo**. The page itself opens without a login.
 
+**Refresh Master Contract** sits under the title, with the same count, timestamp, and source caption as the Master Data Downloader. It re-downloads the public instrument file.
+
+Two tabs: **Data Coverage Catalog & Incremental Top-Up** and **OpenAlgo Companion & Live Search**.
+
 **Refresh Catalog** rebuilds coverage (symbol, interval, dates, size). Select rows, then:
 
 - **Top-Up Selected to Today** needs Upstox or OpenAlgo already authenticated. It rewinds 2 days from the file's last bar so a bar fetched before the close can be replaced (`keep="last"`). The 2 days are `lookback_guard_days` on `compute_incremental_range`. The button does not ask you for another number.
 - **Export Selected as ZIP** downloads the selected files that exist on disk.
 
-The OpenAlgo area shows reachability, ping latency, connected broker, a Paper/Live label, and sidecar status. **Refresh Status** reruns the probe. **Search** calls `/api/v1/search`. Sidecar buttons (**Start Sidecar**, **Stop Sidecar**, **Tail Sidecar Logs**) apply only if you installed the optional sidecar with `install_openalgo.bat`. OpenAlgo Desktop on `127.0.0.1:5000` does not need the sidecar.
+The OpenAlgo tab opens with a status line: `Connected` or `Offline`, the broker name, and `Live`, `Paper (Analyzer)`, or `Unknown`. Next to the endpoint are **Open OpenAlgo Login** (`{host}/auth/login`) and **Check Connection**. Check Connection reruns ping and analyzer and refreshes the `/api/v1/intervals` cache. When that call returns labels, a caption lists them for the connected broker. When it does not, the caption says the downloaders are on the default interval list. The API key is left out of the status line, the caption, and the logs.
 
-The Paper/Live metric uses the probe result. **Paper** means analyzer mode is on. **Live** means the analyzer read explicitly reported live. **Unknown** means the analyzer read did not confirm a mode. **Error** means the ping failed. **Unreachable** means the host did not accept a connection. Paper orders still check analyzer mode before anything is sent.
+Five metrics follow: **Reachable**, **Ping Latency**, **Connected Broker**, **Paper / Live**, and **Sidecar Status**. **Search** on this tab calls `POST /api/v1/search` for the query and optional exchange and shows the hits in a table. Sidecar buttons (**Start Sidecar**, **Stop Sidecar**, **Tail Sidecar Logs**) apply only if you installed the optional sidecar with `install_openalgo.bat`. OpenAlgo Desktop on `127.0.0.1:5000` does not need the sidecar.
+
+The Paper/Live metric uses the probe result. **Paper** means analyzer mode is on. **Live** means the analyzer read explicitly reported live. **Unknown** means the analyzer read did not confirm a mode. **Error** means the ping failed. **Unreachable** means the host did not accept a connection. The compact status line folds Paper into **Paper (Analyzer)** and folds Error and Unreachable into **Offline** with mode **Unknown**. Paper orders still check analyzer mode before anything is sent.
 
 ### Data Management
 
@@ -390,7 +410,13 @@ The chart bundle is local. It does not call a CDN.
 
 Heading: **Backtest Results Database**.
 
-Compare saved single and batch runs. Equity curves show when the run stored one. **Delete Run** needs the confirmation checkbox. Delete defaults to the run you are viewing.
+Compare saved single and batch runs. The table's gross return is `return_pct`. The charge-inclusive figure is `net_return_pct`. New runs store gross as net plus charges divided by initial capital, because the engine's `Return [%]` is already net of in-simulation India charges. A row saved before that split, where gross and net are the same and charges are non-zero, is rebuilt the same way when the page loads (using the capital stored in `full_stats`).
+
+**Compare Runs** overlays equity curves for the runs you tick, when those runs stored `equity_curve_json`.
+
+**Inspect a Specific Run** draws that run's own equity chart. **India Tax Breakdown (CSV)** downloads per-trade STT, stamp, exchange, SEBI, brokerage, and GST with gross versus net P&L (`india_tax_breakdown_run_<id>.csv`). The file is built from the saved `trades_json` and the run's charge segment. A run with no stored trade log (older than trade-log storage, or a run that took no trades) shows a caption in place of the button. A run with no stored equity curve shows a caption in place of the chart. Options runs store both.
+
+**Delete Run** needs the confirmation checkbox. Delete defaults to the run you are viewing.
 
 ### ML Pattern Finder
 
@@ -404,7 +430,11 @@ Open **Live Monitor & Deploy**. The page renders without a login. Orders do noth
 
 ### Connect
 
-In the sidebar choose **OpenAlgo**, set **OpenAlgo Host URL** (default `http://127.0.0.1:5000`) and **OpenAlgo API Key**, and click **Connect OpenAlgo**. The app calls ping and analyzer. **Remember OpenAlgo Host & API Key** writes them into the local SQLite settings table. That database is gitignored. JSON export does not include them.
+In the sidebar choose **OpenAlgo**, set **OpenAlgo Host URL** (default `http://127.0.0.1:5000`) and **OpenAlgo API Key**, and click **Connect OpenAlgo** or **Check Connection**. The app calls ping and analyzer, then refreshes the interval cache. **Remember OpenAlgo Host & API Key** writes them into the local SQLite settings table. That database is gitignored. JSON export does not include them.
+
+The sidebar caption is the same live status line as Data Hub: `Connected` or `Offline`, the broker name, and `Live`, `Paper (Analyzer)`, or `Unknown`. **Open OpenAlgo Login** opens `{host}/auth/login` in the browser so you can complete the broker login on OpenAlgo. The caption omits the API key.
+
+On the **OpenAlgo Account & Telemetry Monitor** tab, once an API key is set, the caption reads `OpenAlgo Endpoint: {host} · Broker: {name} · Mode: Paper`, `Live`, or `Offline`. **Paper** is analyzer mode. **Offline** is an analyzer read that failed. Any other analyzer read is labeled **Live**. The broker name is a cached read-only ping. **Refresh Telemetry** clears that name cache. The badge only displays the connection. Without an API key the caption is the endpoint alone and the mode metric is **Not Connected**.
 
 Prefer analyzer (paper) mode inside OpenAlgo's own UI before you continue. QuantDesk will not switch the account for you.
 
@@ -471,7 +501,7 @@ python -m quantdesk.live.signal_runner --preset strategies/my_strat.json --symbo
 
 ## Known limitations
 
-The package version is 10.0.0. A git tag and a GitHub Release are not created by this branch.
+The package version is 10.1.0. A git tag and a GitHub Release are not created by this branch.
 
 1. BSE exchange history before 1 Oct 2024 is an unverified OpenAlgo overlay. Confirmed BSE notice work in this repo for the statutory row is notice 20240927-37 (₹3,250 per crore from 2024-10-01, index futures nil). SENSEX 50 options and stock options at ₹500 per crore in that notice are not a separate segment.
 2. Expiry weekdays are not adjusted for trading holidays.

@@ -1,22 +1,35 @@
-# QuantDesk v10
+# QuantDesk v10.1.0
 
 QuantDesk is a local Python research terminal for Indian equities, indices, futures, and options. It downloads and stores market data, builds strategies without writing strategy code, backtests them with dated NSE and BSE charges, and can send the same strategy to [OpenAlgo](https://github.com/marketcalls/openalgo) for analyzer (paper) or live execution.
 
 QuantDesk owns research, data, backtesting, optimization, and the Streamlit UI. OpenAlgo owns broker login and order routing. QuantDesk does not import the OpenAlgo package. It talks to a local OpenAlgo server over HTTP `POST /api/v1`.
 
-**Start here:** [end-to-end walkthrough](docs/WALKTHROUGH.md) · [v10 release notes](docs/RELEASE_NOTES_v10.md) · [changelog](CHANGELOG.md)
+**Start here:** [end-to-end walkthrough](docs/WALKTHROUGH.md) · [v10.1.0 release notes](docs/RELEASE_NOTES_v10_1.md) · [changelog](CHANGELOG.md)
 
 ## Version on this branch
 
 | What | Value in this tree |
 |---|---|
-| Docs target | v10 (this README, the walkthrough, and the release notes) |
-| Last git tag | `v9.0` (this branch does not create the v10 tag) |
-| Installed package | **`10.0.0`** in [`pyproject.toml`](pyproject.toml) and [`quantdesk/__init__.py`](quantdesk/__init__.py) |
+| Docs target | v10.1.0 (this README, the walkthrough, and the release notes) |
+| Last git tag | `v9.0` (this branch does not create the v10.1.0 tag) |
+| Installed package | **`10.1.0`** in [`pyproject.toml`](pyproject.toml) and [`quantdesk/__init__.py`](quantdesk/__init__.py) |
 
-`tests/test_live_bridge.py` asserts `__version__ == "10.0.0"`. `install.bat`, `run.bat`, and `run_with_openalgo.bat` print v10.0. A git tag and a GitHub Release are still a separate step.
+`tests/test_live_bridge.py` asserts `__version__ == "10.1.0"`. `install.bat`, `run.bat`, and `run_with_openalgo.bat` print v10.1.0. A git tag and a GitHub Release are still a separate step. v10 notes stay in [docs/RELEASE_NOTES_v10.md](docs/RELEASE_NOTES_v10.md).
 
-## What changed since v9.0
+## What changed in 10.1.0
+
+Shipped from [#13](https://github.com/gauravrakhecha/historytester/pull/13) and [#14](https://github.com/gauravrakhecha/historytester/pull/14). The 10.0.0 research terminal below is unchanged in charges, options premiums, the robustness panel, and order routing.
+
+- **Upstox master contract.** Upstox and OpenAlgo instrument lists load the public `complete.json.gz` file. Per-exchange files are used only when that file is unavailable. `NSE_COM` and rows without an instrument key or symbol are dropped, duplicates collapse on `instrument_key`, and every label carries a segment badge (`RELIANCE [NSE_EQ]`). The disk cache lasts 24 hours. **Master Data Downloader** and **Data Hub & OpenAlgo** show the valid count, last update, source, and a **Refresh Master Contract** button.
+- **Options Chain (Upstox).** The underlying selector lists only names that have CE/PE contracts in the master, and opens on **NIFTY** (then BANKNIFTY, then SENSEX).
+- **Local Data Converter.** The completion line reports how many unique output files were written and how many source files landed on the same output.
+- **Backtest Results.** New runs store gross return separately from the charge-inclusive net return, plus `trades_json` and the equity curve (including options runs). Legacy rows that stored the already-net engine return as gross are reconciled on the page. Each run has its own equity chart and an **India Tax Breakdown (CSV)** download.
+- **Live Monitor.** Once an API key is set, the telemetry caption beside the OpenAlgo endpoint shows the connected broker name and Paper, Live, or Offline. The badge is read-only. Paper, alert-only, and live confirmation are unchanged.
+- **OpenAlgo historical-data gateway.** With OpenAlgo selected, Single, Master, and Bulk downloaders read the connected broker's intervals from `POST /api/v1/intervals` and search symbols with `POST /api/v1/search`. History uses that row's `symbol` and `openalgo_exchange`. The sidebar and Data Hub show `Connected` or `Offline`, the broker name, and `Live`, `Paper (Analyzer)`, or `Unknown`, plus **Open OpenAlgo Login** (`{host}/auth/login`) and **Check Connection**. The API key stays out of the status line. An empty search or an unreachable host keeps the cached master list. A missing interval list keeps the existing default interval controls. Native Upstox, Zerodha, and Dhan fetchers are unchanged, including Upstox expired-option candles. This path does not place, modify, or cancel orders, and it does not toggle analyzer mode.
+
+Details: [docs/RELEASE_NOTES_v10_1.md](docs/RELEASE_NOTES_v10_1.md) and [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md).
+
+## What shipped in 10.0.0 (since tag v9.0)
 
 The v9.0 terminal (builder, charts, data hub, live bridge) is still here. Since tag `v9.0`, `main` adds:
 
@@ -28,7 +41,7 @@ The v9.0 terminal (builder, charts, data hub, live bridge) is still here. Since 
 - One strategy definition shared by backtest, analyzer paper, and live, with a paper-versus-backtest report (slippage, latency, missed signals).
 - One in-process OpenAlgo client, `OpenAlgoAdapter`, written against OpenAlgo **2.0.4.2**. Account-wide `POST /api/v1/closeposition` is refused.
 
-Details and the audit caveats are in [docs/RELEASE_NOTES_v10.md](docs/RELEASE_NOTES_v10.md) and [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md).
+Details and the audit caveats for 10.0.0 are in [docs/RELEASE_NOTES_v10.md](docs/RELEASE_NOTES_v10.md) and [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md).
 
 ## Architecture
 
@@ -183,6 +196,8 @@ The OpenAlgo execution adapter is `OpenAlgoAdapter` in `quantdesk/execution/open
 
 A failed analyzer probe is labeled **Unknown**, a failed ping **Error**, and an unreachable host **Unreachable**. **Live** is shown only when the analyzer read explicitly reports live mode. Paper orders still require analyzer mode to be confirmed.
 
+The sidebar and Data Hub also draw a one-line status (`Connected · broker · Paper (Analyzer)`, or `Offline` / `Live` / `Unknown`) and a **Open OpenAlgo Login** link to `{host}/auth/login`. **Check Connection** reruns the probe and refreshes the interval cache. The API key is omitted from that line. Historical downloads through the same host are described under [What changed in 10.1.0](#what-changed-in-1010).
+
 Do not point this app at a live broker account until you have read the [safety checklist](docs/WALKTHROUGH.md#live-safety-checklist).
 
 ## Tests
@@ -193,7 +208,7 @@ python -m pytest tests/ -q
 python tests/verify_app.py
 ```
 
-Audit run on 2026-12-17, Python 3.12.3, pandas 3.1.2: **257 passed, 67 skipped, 0 failed**. Every skip is `sample CSV not present; set QUANTDESK_TEST_CSV`. The default path in `tests/conftest.py` is a maintainer Windows file that is not in the git tree. `tests/verify_app.py` rendered all 16 pages with no login. The scripted **Run Backtest** click did not find the button because the download log was empty; that button is drawn only after a dataset exists and a strategy has been compiled.
+`python -m pytest tests/` on 2026-12-18, Python 3.12.3, pandas 3.1.2, package 10.1.0: **304 passed, 67 skipped, 0 failed**. The 10.0.0 audit on 2026-12-17 was **257 passed, 67 skipped, 0 failed**. Every skip is `sample CSV not present; set QUANTDESK_TEST_CSV`. The default path in `tests/conftest.py` is a maintainer Windows file that is not in the git tree. `tests/verify_app.py` rendered all 16 pages with no login. The scripted **Run Backtest** click did not find the button because the download log was empty; that button is drawn only after a dataset exists and a strategy has been compiled.
 
 `tests/test_downloader.py` is part of the suite and passed in this environment. Ignore it only if asyncio socketpair is blocked (some locked-down Windows hosts).
 
@@ -203,7 +218,7 @@ Some chart tests set `NUMBA_CACHE_DIR` because a dependency may write a Numba ca
 
 ```
 app_main.py                 Streamlit shell
-pyproject.toml              package metadata 10.0.0, package data, optional [openalgo], quantdesk-live
+pyproject.toml              package metadata 10.1.0, package data, optional [openalgo], quantdesk-live
 quantdesk/config.py         paths and defaults
 quantdesk/core/             db, settings, logging, settings import/export
 quantdesk/costs/            India charges, reference tables, instrument rows, trading rules
@@ -240,8 +255,9 @@ Third-party notices:
 ## More documents
 
 - [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md) — page-by-page use
-- [docs/RELEASE_NOTES_v10.md](docs/RELEASE_NOTES_v10.md) — text for a GitHub release
-- [CHANGELOG.md](CHANGELOG.md) — history from earlier tags through this candidate
+- [docs/RELEASE_NOTES_v10_1.md](docs/RELEASE_NOTES_v10_1.md) — text for the v10.1.0 GitHub release
+- [docs/RELEASE_NOTES_v10.md](docs/RELEASE_NOTES_v10.md) — text for the v10.0.0 release
+- [CHANGELOG.md](CHANGELOG.md) — history from earlier tags through 10.1.0
 - [docs/bse-charges-and-reference.md](docs/bse-charges-and-reference.md)
 - [docs/trading-rules-settings.md](docs/trading-rules-settings.md)
 - [docs/options-premium-backtests.md](docs/options-premium-backtests.md)
