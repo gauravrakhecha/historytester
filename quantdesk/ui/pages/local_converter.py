@@ -65,6 +65,8 @@ def render(ctx):
                 pbar = st.progress(0, text="0% - Starting Batch Conversion...")
                 status = st.empty()
                 converted_count = 0
+                written_outputs: set[str] = set()
+                sources_read = 0
 
                 for i, file_path in enumerate(csv_files):
                     file_name = os.path.basename(file_path)
@@ -78,6 +80,7 @@ def render(ctx):
                             if "Timestamp" not in df.columns and "index" in df.columns:
                                 df = df.rename(columns={"index": "Timestamp"})
                         if "Timestamp" in df.columns:
+                            sources_read += 1
                             df["Timestamp"] = normalize_timestamps(df["Timestamp"])
                             if conv_mode == "1:1 Format (CSV to Parquet)":
                                 rel_dir = os.path.relpath(os.path.dirname(file_path), source_folder)
@@ -91,6 +94,7 @@ def render(ctx):
                                 out_path = os.path.join(target_dir, out_name)
                                 df.to_parquet(out_path, engine="pyarrow")
                                 converted_count += 1
+                                written_outputs.add(os.path.abspath(out_path))
                             else:
                                 for tf in tfs_loc:
                                     df_resampled = resample_dataframe(df, tf)
@@ -104,12 +108,22 @@ def render(ctx):
                                     out_path = os.path.join(tf_dir, out_name)
                                     df_resampled.to_parquet(out_path, engine="pyarrow")
                                     converted_count += 1
+                                    written_outputs.add(os.path.abspath(out_path))
                     except Exception as e:
                         st.toast(f"Failed {file_name}: {e}")
 
                     pct = (i + 1) / len(csv_files)
                     pbar.progress(pct, text=f"Conversion Progress: {int(pct * 100)}% ({i+1}/{len(csv_files)})")
 
-                status.success(
-                    f"✅ Offline Batch Conversion Complete! Created {converted_count} new timeframe files inside {dest_folder}."
+                n_files = len(written_outputs)
+                merged = sources_read - n_files if conv_mode == "1:1 Format (CSV to Parquet)" else converted_count - n_files
+                msg = (
+                    f"✅ Offline Batch Conversion Complete! Wrote {n_files} unique output file"
+                    f"{'s' if n_files != 1 else ''} inside {dest_folder}"
                 )
+                if merged > 0:
+                    msg += (
+                        f" ({sources_read} source files read; {merged} duplicate write"
+                        f"{'s' if merged != 1 else ''} to the same output, e.g. CSV + Parquet copies of the same data, merged)"
+                    )
+                status.success(msg + ".")

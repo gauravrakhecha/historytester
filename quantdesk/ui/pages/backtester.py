@@ -676,6 +676,42 @@ def _render_options_sync(ctx, cfg: dict) -> None:
         )
 
 
+def _options_trades_to_json(trades) -> str | None:
+    """Store options-premium trades in the backtesting.py column layout used by tax_breakdown."""
+    try:
+        if trades is None or trades.empty:
+            return None
+        lots = pd.to_numeric(trades.get("lot"), errors="coerce").fillna(1).abs()
+        direction = trades.get("direction")
+        sign = pd.Series(1.0, index=trades.index)
+        if direction is not None:
+            d = direction.astype(str).str.lower()
+            sign = sign.where(~d.isin(["short", "sell", "-1"]), -1.0)
+        mapped = pd.DataFrame({
+            "EntryTime": trades["entry_time"].astype(str),
+            "ExitTime": trades["exit_time"].astype(str),
+            "Size": lots * sign,
+            "EntryPrice": pd.to_numeric(trades["entry_premium"], errors="coerce"),
+            "ExitPrice": pd.to_numeric(trades["exit_premium"], errors="coerce"),
+            "PnL": pd.to_numeric(trades["pnl"], errors="coerce"),
+        })
+        return db.trades_to_json(mapped)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _options_equity_to_json(equity) -> str | None:
+    try:
+        if equity is None or equity.empty:
+            return None
+        eq = equity.copy()
+        eq["time"] = pd.to_datetime(eq["time"])
+        daily = eq.set_index("time")["equity"].resample("1D").last().dropna()
+        return json.dumps([[str(d.date()), round(float(v), 2)] for d, v in daily.items()])
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def _run_options_ui(selected_file, selected_row, code: str, options_cfg: dict, preset: str) -> None:
     """Fill the compiled strategy's signals on expired option premiums."""
     root = str(options_cfg.get("premium_root") or "")
@@ -769,7 +805,11 @@ def _run_options_ui(selected_file, selected_row, code: str, options_cfg: dict, p
             "start_date": str(getattr(selected_row, "start_date", "")),
             "end_date": str(getattr(selected_row, "end_date", "")),
             "parameters": json.dumps({"options": options_cfg, "preset": preset}),
-            "return_pct": stats.get("return_pct"),
+            # options return_pct is net of charges; store the charge-free gross alongside it
+            "return_pct": db.gross_return_before_charges(
+                stats.get("return_pct"), stats.get("total_charges"),
+                init_cash,
+            ),
             "max_drawdown_pct": stats.get("max_drawdown_pct"),
             "win_rate_pct": stats.get("win_rate_pct"),
             "num_trades": stats.get("n"),
@@ -781,6 +821,8 @@ def _run_options_ui(selected_file, selected_row, code: str, options_cfg: dict, p
             "segment": charges_segment(symbol),
             "total_charges": stats.get("total_charges"),
             "net_return_pct": stats.get("return_pct"),
+            "trades_json": _options_trades_to_json(result.trades),
+            "equity_curve_json": _options_equity_to_json(result.equity),
         })
         st.success("Options backtest saved to the database.")
     except Exception as exc:  # noqa: BLE001
@@ -1094,7 +1136,12 @@ def _render_single(ctx, history):
                         "symbol": selected_row.symbol, "timeframe": selected_row.interval,
                         "start_date": str(selected_row.start_date), "end_date": str(selected_row.end_date),
                         "parameters": json.dumps(info.get("best_params", {}) if info else {}),
-                        "return_pct": sm["return_pct"], "max_drawdown_pct": sm["max_drawdown_pct"],
+                        # return_pct stores the GROSS (charge-free) return; the engine's Return [%]
+                        # is already net of in-sim India charges, so add the charges back.
+                        "return_pct": db.gross_return_before_charges(
+                            sm["return_pct"], charges.get("total"), init_cash
+                        ) if charges else sm["return_pct"],
+                        "max_drawdown_pct": sm["max_drawdown_pct"],
                         "win_rate_pct": sm["win_rate_pct"], "num_trades": sm["num_trades"],
                         "sharpe_ratio": sm["sharpe"],
                         "plot_file": "plotly_native" if chart_engine == "Plotly" else "openalgo_interactive",
@@ -1107,6 +1154,7 @@ def _render_single(ctx, history):
                         "config_hash": repro.hash_config(config_dict),
                         "strategy_hash": repro.hash_text(code), "code_hash": repro.code_version(),
                         "equity_curve_json": equity_json,
+                        "trades_json": db.trades_to_json(trades),
                     })
                     st.success("Backtest saved to database (with charges, quality, repro hashes & equity curve).")
                 except Exception as e:

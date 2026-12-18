@@ -61,6 +61,9 @@ _BACKTEST_EXTRA_COLS = {
     "strategy_hash": "TEXT",
     "code_hash": "TEXT",
     "equity_curve_json": "TEXT",
+    # Per-trade log (compact JSON records) so the Results page can rebuild the India tax
+    # breakdown CSV for a saved run. Older runs simply have NULL here.
+    "trades_json": "TEXT",
 }
 
 _initialised = False
@@ -129,6 +132,29 @@ def insert_backtest(row: dict) -> None:
         conn.execute(
             f"INSERT INTO backtests ({', '.join(cols)}) VALUES ({placeholders})", vals
         )
+
+
+def trades_to_json(trades) -> str | None:
+    """Serialise a backtesting.py ``_trades`` frame (or enriched trades) to compact JSON.
+
+    Keeps only the columns the India tax breakdown / blotter need. Returns None when there is
+    nothing to store so older code paths keep writing NULL.
+    """
+    import json as _json
+    try:
+        if trades is None or getattr(trades, "empty", True):
+            return None
+        cols = [c for c in ("EntryTime", "ExitTime", "Size", "EntryPrice", "ExitPrice", "PnL",
+                            "ReturnPct", "EntryBar", "ExitBar") if c in trades.columns]
+        if not {"Size", "EntryPrice", "ExitPrice"}.issubset(cols):
+            return None
+        sub = trades[cols].copy()
+        for c in ("EntryTime", "ExitTime"):
+            if c in sub.columns:
+                sub[c] = sub[c].astype(str)
+        return _json.dumps(_json.loads(sub.to_json(orient="records", double_precision=6)))
+    except Exception:  # noqa: BLE001 - persistence extras must never fail a save
+        return None
 
 
 # --- download log -----------------------------------------------------------
@@ -281,3 +307,23 @@ def delete_template(name: str) -> bool:
         return True
     except Exception:
         return False
+
+
+def gross_return_before_charges(net_return_pct, total_charges, initial_capital) -> float | None:
+    """Charge-free gross return (%) = net return (%) + charges / initial capital (%).
+
+    The engine applies India charges inside the simulation, so its ``Return [%]`` is already
+    NET. ``return_pct`` in the results DB is meant to be the gross figure the Results page
+    compares against ``net_return_pct``; this converts one to the other.
+    """
+    try:
+        if net_return_pct is None:
+            return None
+        net = float(net_return_pct)
+        ch = float(total_charges or 0.0)
+        cap = float(initial_capital or 0.0)
+        if cap <= 0 or ch != ch:
+            return net
+        return net + ch / cap * 100.0
+    except (TypeError, ValueError):
+        return None

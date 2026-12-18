@@ -448,3 +448,55 @@ def get_instrument_row(master_df: pd.DataFrame, symbol: str):
             return res[res["segment"] == "NSE_EQ"].iloc[0]
         return res.iloc[0]
     return None
+
+
+def render_master_contract_controls(broker: str, key_prefix: str) -> None:
+    """Show master-contract status (valid instrument count + last update) and a refresh button.
+
+    Refreshing only re-downloads the public instrument master; it never touches orders or
+    broker sessions. On success the session's cached master list/meta is dropped so every
+    page picks up the fresh contract on the next rerun.
+    """
+    import datetime as _dt
+
+    from quantdesk.data.master_list import get_master_contract_info, refresh_master_contract
+
+    info = get_master_contract_info(broker)
+    c_status, c_btn = st.columns([3, 1])
+    with c_status:
+        if info.get("exists"):
+            updated = info.get("updated_at") or "unknown"
+            try:
+                updated = _dt.datetime.fromisoformat(str(updated)).strftime("%d %b %Y, %I:%M %p")
+            except ValueError:
+                pass
+            src = info.get("source") or ""
+            src_txt = "complete.json.gz" if "complete.json.gz" in src else src
+            st.caption(
+                f"📇 Master contract ({broker}): **{int(info.get('count') or 0):,}** valid instruments · "
+                f"last updated **{updated}**" + (f" · source `{src_txt}`" if src_txt else "")
+            )
+        else:
+            st.caption(f"📇 Master contract ({broker}): not cached yet — it downloads on first use.")
+    with c_btn:
+        if st.button("🔄 Refresh Master Contract", key=f"{key_prefix}_refresh_master_btn", width="stretch"):
+            with st.spinner(f"Downloading fresh {broker} master contract…"):
+                try:
+                    fresh = refresh_master_contract(broker)
+                except Exception as exc:  # noqa: BLE001
+                    fresh = None
+                    st.error(f"Master contract refresh failed: {exc}")
+            if fresh is not None and not fresh.empty:
+                for k in (f"_master_df_{broker}", f"_master_meta_{broker}"):
+                    st.session_state.pop(k, None)
+                if broker in ("Upstox", "OpenAlgo"):
+                    for b in ("Upstox", "OpenAlgo"):
+                        for k in (f"_master_df_{b}", f"_master_meta_{b}"):
+                            st.session_state.pop(k, None)
+                st.session_state[f"_{key_prefix}_master_refreshed"] = len(fresh)
+                st.rerun()
+            elif fresh is not None:
+                st.warning("Master contract refresh returned no instruments; the previous cache was kept.")
+    n = st.session_state.pop(f"_{key_prefix}_master_refreshed", None)
+    if n:
+        st.success(f"✅ Master contract refreshed: {int(n):,} valid instruments.")
