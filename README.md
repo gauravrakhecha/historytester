@@ -1,20 +1,30 @@
-# QuantDesk v10.1.0
+# QuantDesk v10.2.0
 
 QuantDesk is a local Python research terminal for Indian equities, indices, futures, and options. It downloads and stores market data, builds strategies without writing strategy code, backtests them with dated NSE and BSE charges, and can send the same strategy to [OpenAlgo](https://github.com/marketcalls/openalgo) for analyzer (paper) or live execution.
 
 QuantDesk owns research, data, backtesting, optimization, and the Streamlit UI. OpenAlgo owns broker login and order routing. QuantDesk does not import the OpenAlgo package. It talks to a local OpenAlgo server over HTTP `POST /api/v1`.
 
-**Start here:** [end-to-end walkthrough](docs/WALKTHROUGH.md) · [v10.1.0 release notes](docs/RELEASE_NOTES_v10_1.md) · [changelog](CHANGELOG.md)
+**Start here:** [end-to-end walkthrough](docs/WALKTHROUGH.md) · [v10.2.0 release notes](docs/RELEASE_NOTES_v10_2.md) · [changelog](CHANGELOG.md)
 
 ## Version on this branch
 
 | What | Value in this tree |
 |---|---|
-| Docs target | v10.1.0 (this README, the walkthrough, and the release notes) |
-| Last git tag | `v9.0` (this branch does not create the v10.1.0 tag) |
-| Installed package | **`10.1.0`** in [`pyproject.toml`](pyproject.toml) and [`quantdesk/__init__.py`](quantdesk/__init__.py) |
+| Docs target | v10.2.0 (this README, the walkthrough, and the release notes) |
+| Last git tag | `v9.0` (this branch does not create the v10.2.0 tag) |
+| Installed package | **`10.2.0`** in [`pyproject.toml`](pyproject.toml) and [`quantdesk/__init__.py`](quantdesk/__init__.py) |
 
-`tests/test_live_bridge.py` asserts `__version__ == "10.1.0"`. `install.bat`, `run.bat`, and `run_with_openalgo.bat` print v10.1.0. A git tag and a GitHub Release are still a separate step. v10 notes stay in [docs/RELEASE_NOTES_v10.md](docs/RELEASE_NOTES_v10.md).
+`tests/test_live_bridge.py` asserts `__version__ == "10.2.0"`. `install.bat`, `run.bat`, and `run_with_openalgo.bat` print v10.2.0. A git tag and a GitHub Release are still a separate step. v10.1 notes stay in [docs/RELEASE_NOTES_v10_1.md](docs/RELEASE_NOTES_v10_1.md). v10 notes stay in [docs/RELEASE_NOTES_v10.md](docs/RELEASE_NOTES_v10.md).
+
+## What changed in 10.2.0
+
+Shipped from [#16](https://github.com/gauravrakhecha/historytester/pull/16). The 10.1.0 research terminal below is unchanged in charges, options premiums, the robustness panel, the OpenAlgo gateway, and order routing.
+
+- **Pine Script Editor.** New sidebar page. Write or paste a Pine Script v5/v6-style indicator, validate it live with line-numbered errors, inspect detected inputs and plot series, preview sample outputs, and save, load, or delete local scripts. User scripts stay in gitignored `pine_scripts/`. Built-in examples are generic only: Dual EMA Cross, Generic Adaptive MA, RSI Momentum Oscillator, and Pivot Breakout.
+- **Sandboxed engine.** Scripts run through a lexer, parser, and AST evaluator. QuantDesk never calls Python `eval()` or `exec()` on user script text. The supported subset includes `indicator()`, `input.*`, history, `var`/`:=`, `if`/`else`, `=>` helpers, `ta.*`, `math.*`, `plot`, and `plotshape`.
+- **Strategy Builder and backtests.** Pro Mode can add a **Pine Script** indicator. Numeric inputs become UI controls and optimizer parameters. Plot and plotshape series become rule columns. `overlay=true` draws on the price chart; `overlay=false` uses a lower panel. The same indicator works in Plotter, Backtester, Optimizer, Chart Backtester, and preset save/load.
+
+Details: [docs/RELEASE_NOTES_v10_2.md](docs/RELEASE_NOTES_v10_2.md) and [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md).
 
 ## What changed in 10.1.0
 
@@ -209,7 +219,7 @@ python -m pytest tests/ -q
 python tests/verify_app.py
 ```
 
-`python -m pytest tests/` on 2026-12-18, Python 3.12.3, pandas 3.1.2, package 10.1.0: **304 passed, 67 skipped, 0 failed**. The 10.0.0 audit on 2026-12-17 was **257 passed, 67 skipped, 0 failed**. Every skip is `sample CSV not present; set QUANTDESK_TEST_CSV`. The default path in `tests/conftest.py` is a maintainer Windows file that is not in the git tree. `tests/verify_app.py` rendered all 16 pages with no login. The scripted **Run Backtest** click did not find the button because the download log was empty; that button is drawn only after a dataset exists and a strategy has been compiled.
+`python -m pytest tests/` on 2026-12-21, Python 3.12.3, package 10.2.0: **336 passed, 67 skipped, 0 failed**. The 10.1.0 run on 2026-12-18 was **304 passed, 67 skipped, 0 failed**. Every skip is `sample CSV not present; set QUANTDESK_TEST_CSV`. The default path in `tests/conftest.py` is a maintainer Windows file that is not in the git tree. `tests/verify_app.py` rendered all 17 pages with no login and completed the scripted **Run Backtest** click after a local sample dataset was logged. That button is drawn only after a dataset exists and a strategy has been compiled.
 
 `tests/test_downloader.py` is part of the suite and passed in this environment. Ignore it only if asyncio socketpair is blocked (some locked-down Windows hosts).
 
@@ -219,7 +229,7 @@ Some chart tests set `NUMBA_CACHE_DIR` because a dependency may write a Numba ca
 
 ```
 app_main.py                 Streamlit shell
-pyproject.toml              package metadata 10.1.0, package data, optional [openalgo], quantdesk-live
+pyproject.toml              package metadata 10.2.0, package data, optional [openalgo], quantdesk-live
 quantdesk/config.py         paths and defaults
 quantdesk/core/             db, settings, logging, settings import/export
 quantdesk/costs/            India charges, reference tables, instrument rows, trading rules
@@ -256,9 +266,10 @@ Third-party notices:
 ## More documents
 
 - [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md) — page-by-page use
+- [docs/RELEASE_NOTES_v10_2.md](docs/RELEASE_NOTES_v10_2.md) — text for the v10.2.0 GitHub release
 - [docs/RELEASE_NOTES_v10_1.md](docs/RELEASE_NOTES_v10_1.md) — text for the v10.1.0 GitHub release
 - [docs/RELEASE_NOTES_v10.md](docs/RELEASE_NOTES_v10.md) — text for the v10.0.0 release
-- [CHANGELOG.md](CHANGELOG.md) — history from earlier tags through 10.1.0
+- [CHANGELOG.md](CHANGELOG.md) — history from earlier tags through 10.2.0
 - [docs/bse-charges-and-reference.md](docs/bse-charges-and-reference.md)
 - [docs/trading-rules-settings.md](docs/trading-rules-settings.md)
 - [docs/options-premium-backtests.md](docs/options-premium-backtests.md)

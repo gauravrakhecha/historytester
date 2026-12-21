@@ -1,8 +1,17 @@
 # Changelog
 
-## Unreleased
+## [10.2.0] - 2026-12-21
 
-- **Pine Script indicator engine.** QuantDesk can parse, validate, plot, backtest, and optimize a Pine Script v5/v6-style subset without Python. The engine is a lexer/parser/AST evaluator (no `eval`/`exec`) with `input.*`, history, `var`/`:=`, `if`/`else`, `=>` helpers, `ta.*`, `math.*`, `plot`, and `plotshape`. A **Pine Script Editor** page saves user scripts under gitignored `pine_scripts/`. Strategy Builder Pro Mode can add a Pine Script indicator whose inputs become optimizable parameters and whose plots become rule columns.
+Package version **10.2.0** (`pyproject.toml`, `quantdesk/__init__.py`, launcher banners). GitHub-release text: [docs/RELEASE_NOTES_v10_2.md](docs/RELEASE_NOTES_v10_2.md). How to use it: [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md). This changelog entry does not create the git tag.
+
+Covers [#16](https://github.com/gauravrakhecha/historytester/pull/16) (Pine Script-style Custom Indicator Engine and Editor).
+
+- **Pine Script indicator engine.** QuantDesk can parse, validate, plot, backtest, and optimize a Pine Script v5/v6-style subset without Python. The engine is a lexer/parser/AST evaluator (no `eval`/`exec`) with `//@version=5/6`, `indicator()`, `input.*`, built-in series, history, `var`/`:=`, `if`/`else`, `=>` helpers, `ta.*`, `math.*`, `plot`, and `plotshape`. Visual-only calls such as `hline`, `bgcolor`, and `plotcandle` are ignored.
+- **Pine Script Editor.** New sidebar page to write or paste a script, validate it live with line-numbered errors, inspect detected inputs and outputs, preview sample outputs, and save, load, or delete local scripts under gitignored `pine_scripts/`. Built-in examples are generic only: Dual EMA Cross, Generic Adaptive MA, RSI Momentum Oscillator, and Pivot Breakout.
+- **Strategy pipeline.** A `Pine Script` indicator type stores the script, exposes numeric inputs as optimizable parameters, and registers plot/plotshape series as rule columns. `overlay=true` draws on the price chart; `overlay=false` uses a lower panel. The same indicator works in Strategy Builder, Plotter, Backtester, Optimizer, Chart Backtester, and preset save/load.
+- **Safety.** Pine scripts never run through Python `eval` or `exec`. The parser rejects imports, `request.*`, dunder access, and other sandbox escapes. Script length, history depth, recursion, and bar count are capped.
+
+`python -m pytest tests/` on 2026-12-21 (Python 3.12.3): **336 passed, 67 skipped, 0 failed**. All 67 skips are a missing local sample CSV (`QUANTDESK_TEST_CSV`). `python tests/verify_app.py` rendered all 17 pages and ran the scripted Backtester click against a local sample dataset.
 
 ## [10.1.0] - 2026-12-18
 
