@@ -75,7 +75,7 @@ flowchart LR
 - Compiled strategies pass `validate_preset()` and `assert_safe_ast()` before `exec`. Custom formulas pass `assert_safe_formula()`.
 - India charges from `quantdesk/costs/india.py` are applied inside the backtest, not only on a report after the fact.
 
-## The 16 pages
+## The 17 pages
 
 The sidebar radio is the navigation. Labels below are the radio labels in `quantdesk/ui/components.py`. Broker pages stop with an authentication notice until Upstox or OpenAlgo is connected. The other pages run with no login.
 
@@ -91,6 +91,7 @@ The sidebar radio is the navigation. Labels below are the radio labels in `quant
 | Data Management | `quantdesk/ui/pages/data_management.py` | No |
 | Settings | `quantdesk/ui/pages/settings.py` | No |
 | Strategy Builder | `quantdesk/ui/pages/strategy_builder.py` | No |
+| Pine Script Editor | `quantdesk/ui/pages/pine_editor.py` | No |
 | Strategy & Indicator Plotter | `quantdesk/ui/pages/plotter.py` | No |
 | Backtester | `quantdesk/ui/pages/backtester.py` | No |
 | Chart Backtester (Terminal) | `quantdesk/ui/pages/chart_terminal.py` | No |
@@ -224,7 +225,7 @@ quantdesk/core/             db, settings, logging, settings import/export
 quantdesk/costs/            India charges, reference tables, instrument rows, trading rules
 quantdesk/data/             loader, catalog, quality, holidays, option premiums
 quantdesk/brokers/          Upstox, OpenAlgo, and legacy Zerodha/Dhan fetchers
-quantdesk/strategy/         builder models, 31 indicator types, compiler, export
+quantdesk/strategy/         builder models, 32 indicator types, Pine engine, compiler, export
 quantdesk/backtest/         engine, optimizer, walk-forward, options premiums, robustness
 quantdesk/execution/        OpenAlgoAdapter and analyzer paper report
 quantdesk/live/             risk guard and signal runner
@@ -235,7 +236,7 @@ docs/                       walkthrough, release notes, charge and options notes
 
 The sidebar broker radio is **Upstox** or **OpenAlgo** only. Zerodha and Dhan candle fetchers remain in `quantdesk/brokers/` for the downloader registry. They are not a sidebar choice.
 
-There are **31** entries in `INDICATOR_TYPES`. Twenty-seven are classic or normalized indicators. The last four are Series Math, Rolling Stat, Bar Shift, and Custom Formula. Five starter templates ship in `quantdesk/strategy/templates.py`: Golden Cross, RSI Oversold Bounce, Bollinger Breakout, Supertrend + Volume Surge, and Intraday MIS Pullback.
+There are **32** entries in `INDICATOR_TYPES`. Twenty-seven are classic or normalized indicators. The custom blocks are Series Math, Rolling Stat, Bar Shift, Custom Formula, and Pine Script. The Pine Script Editor page writes, validates, and saves Pine v5/v6-style indicators that plug into Strategy Builder, Plotter, Backtester, Optimizer, and Chart Backtester. Five starter templates ship in `quantdesk/strategy/templates.py`: Golden Cross, RSI Oversold Bounce, Bollinger Breakout, Supertrend + Volume Surge, and Intraday MIS Pullback.
 
 Charting uses vendored `openalgo-charts` **2.7.5** (Apache-2.0) under [`quantdesk/viz/assets/openalgo-charts/`](quantdesk/viz/assets/openalgo-charts/). The terminal replay controls are Start, Play/Pause, and Step, at 1x, 5x (the selected default), 15x, and 50x.
 

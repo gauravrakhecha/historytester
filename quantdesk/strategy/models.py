@@ -55,6 +55,21 @@ def output_columns_for(indicator: Dict[str, Any]) -> List[str]:
     Bands, Supertrend, Stochastic, Keltner, Donchian).
     """
     name = indicator["name"]
+    if indicator.get("type") == "Pine Script":
+        cols = indicator.get("output_columns")
+        if isinstance(cols, list) and cols:
+            return [str(c) for c in cols]
+        outputs = indicator.get("outputs") or []
+        if isinstance(outputs, list) and outputs:
+            from quantdesk.strategy.pine.engine import pine_output_columns
+            return pine_output_columns(name, outputs)
+        script = indicator.get("script")
+        if isinstance(script, str) and script.strip():
+            from quantdesk.strategy.pine.engine import inspect_script, pine_output_columns
+            info = inspect_script(script)
+            if info.ok:
+                return pine_output_columns(name, [o["title"] for o in info.outputs])
+        return [name]
     suffixes = INDICATOR_OUTPUT_SUFFIXES.get(indicator.get("type", ""))
     if suffixes:
         return [f"{name}{sfx}" for sfx in suffixes]

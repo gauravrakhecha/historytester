@@ -23,6 +23,7 @@ import pandas as pd
 import ta
 
 from quantdesk.strategy.models import classify_columns, safe_name
+from quantdesk.strategy.pine.engine import compute_pine_indicator  # noqa: F401 — re-exported for compiler
 
 # When True (default) ALMA / Linear-Reg-Slope / R-Squared emit fast vectorised forms.
 # When False they emit the original per-window rolling.apply forms. The two are proven
@@ -43,6 +44,7 @@ INDICATOR_TYPES: List[str] = [
     "Z-Score", "Percentile Rank", "Return (n-bar)",
     # v8.2 visual custom building blocks & safe formula
     "Series Math", "Rolling Stat", "Bar Shift", "Custom Formula",
+    "Pine Script",
 ]
 
 # Parameter widgets per type (mirrors upstox_app.py:1666-1704).
@@ -134,6 +136,7 @@ INDICATOR_PARAM_SPECS: Dict[str, list] = {
         ("shift", "int", 1, {"min": 0, "help": "Bars to shift backward (e.g. 1 = previous bar)"}),
     ],
     "Custom Formula": [],
+    "Pine Script": [],
 }
 
 # Cross-asset-comparable indicator types (v7 Phase B): their value carries the SAME meaning
@@ -389,6 +392,34 @@ def emit_indicator(ind: dict, src_map: Dict[str, str]) -> str:
         assert_safe_formula(formula, allowed_vars=set(env_map))
         env_items = ", ".join(f"{k!r}: {v}" for k, v in env_map.items())
         code += f"        self.{name} = self.I(compute_custom_formula, {formula!r}, {{{env_items}}}, name={name!r})\n"
+    elif t == "Pine Script":
+        from quantdesk.strategy.models import output_columns_for
+        from quantdesk.strategy.pine.engine import inspect_script
+
+        script = str(ind.get("script", "") or "")
+        info = inspect_script(script)
+        if not info.ok:
+            raise ValueError(info.errors[0] if info.errors else "Invalid Pine Script.")
+        params = ind.get("params", {}) or {}
+        param_items = ", ".join(
+            f"{str(k)!r}: self.{name}_{safe_name(str(k))}" for k in params
+        )
+        outs = output_columns_for(ind)
+        call_args = (
+            f"compute_pine_indicator, {script!r}, self.data.Open, self.data.High, "
+            f"self.data.Low, self.data.Close, self.data.Volume, self.data.index, "
+            f"{{{param_items}}}"
+        )
+        if len(outs) == 1:
+            code += f"        self.{safe_name(outs[0])} = self.I({call_args}, name={safe_name(outs[0])!r})\n"
+            src_map[outs[0]] = f"self.{safe_name(outs[0])}"
+            src_map[raw_name] = src_map[outs[0]]
+        else:
+            code += f"        _pine_{name}_res = self.I({call_args}, name={name!r})\n"
+            for i, col in enumerate(outs):
+                code += f"        self.{safe_name(col)} = _pine_{name}_res[{i}]\n"
+                src_map[col] = f"self.{safe_name(col)}"
+            src_map[raw_name] = src_map[outs[0]]
     return code
 
 

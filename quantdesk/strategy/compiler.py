@@ -19,6 +19,7 @@ import ta
 from quantdesk.strategy.indicators import (
     alma_vec,
     compute_custom_formula,
+    compute_pine_indicator,
     dist_from_ma_atr_vec,
     lr_slope_vec,
     ma_slope_atr_vec,
@@ -66,6 +67,7 @@ def _namespace() -> dict:
         # v8.2 custom building-block & safe formula helpers
         "series_math_vec": series_math_vec, "rolling_stat_vec": rolling_stat_vec,
         "shift_vec": shift_vec, "compute_custom_formula": compute_custom_formula,
+        "compute_pine_indicator": compute_pine_indicator,
         # v7.1 Task 3 — risk-based position sizing helpers (pure, unit-tested; see quantdesk.risk)
         "fixed_value_qty": fixed_value_qty, "percent_equity_qty": percent_equity_qty,
         "risk_pct_qty": risk_pct_qty, "atr_risk_qty": atr_risk_qty, "atr_stop": _atr_stop,

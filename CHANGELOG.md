@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Pine Script indicator engine.** QuantDesk can parse, validate, plot, backtest, and optimize a Pine Script v5/v6-style subset without Python. The engine is a lexer/parser/AST evaluator (no `eval`/`exec`) with `input.*`, history, `var`/`:=`, `if`/`else`, `=>` helpers, `ta.*`, `math.*`, `plot`, and `plotshape`. A **Pine Script Editor** page saves user scripts under gitignored `pine_scripts/`. Strategy Builder Pro Mode can add a Pine Script indicator whose inputs become optimizable parameters and whose plots become rule columns.
+
 ## [10.1.0] - 2026-12-18
 
 Package version **10.1.0** (`pyproject.toml`, `quantdesk/__init__.py`, launcher banners). GitHub-release text: [docs/RELEASE_NOTES_v10_1.md](docs/RELEASE_NOTES_v10_1.md). How to use it: [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md). This changelog entry does not create the git tag.

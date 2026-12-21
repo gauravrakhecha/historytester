@@ -25,7 +25,7 @@ streamlit run app_main.py
 
 On Windows, `install.bat` then `run.bat` does the same with `uv` and prints a v10.1.0 banner.
 
-Open the URL Streamlit prints (port 8501 unless you change it). You should see a sidebar titled **Broker Setup** and a **Navigation** radio with 16 entries. No broker login is required for research pages.
+Open the URL Streamlit prints (port 8501 unless you change it). You should see a sidebar titled **Broker Setup** and a **Navigation** radio with 17 entries. No broker login is required for research pages.
 
 Optional: copy nothing secret into git. `.gitignore` ignores `.env`, `*.db`, `/data/`, `strategies/`, `plots/`, and `.venv/`. Create `.env` only on your machine:
 
@@ -67,6 +67,7 @@ The sidebar broker radio has two choices: **Upstox** and **OpenAlgo**. Zerodha a
 | Data Management | ZIP backup and catalog rebuild | No |
 | Settings | Charges, instruments, rules, import/export | No |
 | Strategy Builder | No-code rules and **Execute on options** | No |
+| Pine Script Editor | Write, validate, save, and preview Pine-style indicators | No |
 | Strategy & Indicator Plotter | Signals on a chart before a backtest | No |
 | Backtester | Single file, batch, optimizer, options, walk-forward | No |
 | Chart Backtester (Terminal) | Replay terminal | No |
@@ -299,7 +300,9 @@ Simple mode shows five templates. Click one:
 
 The page writes a plain-English summary and can warn about beginner traps. **Quick Test Strategy (Preview)** compiles without a full backtest. **Compile & Save Strategy** stores the strategy for the Plotter, Backtester, Chart Terminal, and Live Monitor. The session key is `custom_strategy_code`.
 
-Pro mode adds the rest of the 31 indicator types, grouped rules, `NOT`, lookback timing, and an intraday entry window. The four custom blocks are Series Math, Rolling Stat, Bar Shift, and Custom Formula. Formulas are expression-only. The compiler rejects imports, dunder access, and unsafe builtins (`tests/test_security.py`).
+Pro mode adds the rest of the 32 indicator types, grouped rules, `NOT`, lookback timing, and an intraday entry window. The custom blocks are Series Math, Rolling Stat, Bar Shift, Custom Formula, and Pine Script. Formulas are expression-only. Pine scripts use a sandboxed lexer/parser. The compiler rejects imports, dunder access, and unsafe builtins (`tests/test_security.py`).
+
+Open **Pine Script Editor** to write or paste a multi-line Pine v5/v6-style indicator, validate it with line-numbered errors, load a generic example (Dual EMA Cross, Generic Adaptive MA, RSI Momentum Oscillator, Pivot Breakout), save it under gitignored `pine_scripts/`, and add it to Strategy Builder.
 
 You can also **Load Strategy**, **Import Uploaded Strategy**, **Save Strategy Permanently**, and delete a saved strategy. Uploaded JSON is schema-checked before it is compiled.
 

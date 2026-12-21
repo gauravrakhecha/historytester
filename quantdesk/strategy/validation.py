@@ -166,10 +166,23 @@ def validate_preset(data: Any) -> dict:
         if not isinstance(params, dict):
             raise PresetValidationError(f"indicators[{i}].params must be an object.")
         spec_map = {spec[0]: spec for spec in INDICATOR_PARAM_SPECS.get(itype, [])}
+        if itype == "Pine Script":
+            spec_map = {k: (k, "pine", None, {}) for k in params}
         for k, v in params.items():
             if k not in spec_map:
                 raise PresetValidationError(f"indicators[{i}].params has unknown key {k!r} for {itype}.")
             _, kind, _, extra = spec_map[k]
+            if kind == "pine":
+                if isinstance(v, bool):
+                    continue
+                if isinstance(v, str):
+                    if not v or len(v) > 64:
+                        raise PresetValidationError(
+                            f"indicators[{i}].params.{k} must be a short source/string value."
+                        )
+                    continue
+                _num(v, f"indicators[{i}].params.{k}")
+                continue
             if kind == "select":
                 choices = extra.get("choices", [])
                 if not isinstance(v, str) or v not in choices:
@@ -206,6 +219,25 @@ def validate_preset(data: Any) -> dict:
                 assert_safe_formula(formula, allowed_vars=allowed_formula_vars)
             except FormulaValidationError as e:
                 raise PresetValidationError(f"indicators[{i}].formula is unsafe or invalid: {e}") from e
+        elif itype == "Pine Script":
+            script = ind.get("script")
+            if not isinstance(script, str) or not script.strip():
+                raise PresetValidationError(f"indicators[{i}].script must be a non-empty Pine script.")
+            from quantdesk.strategy.pine.engine import inspect_script
+            info = inspect_script(script)
+            if not info.ok:
+                raise PresetValidationError(
+                    f"indicators[{i}].script is unsafe or invalid: {info.errors[0] if info.errors else 'parse error'}"
+                )
+            allowed_keys = {spec["key"] for spec in info.inputs}
+            for k in params:
+                if k not in allowed_keys:
+                    raise PresetValidationError(
+                        f"indicators[{i}].params has unknown Pine input {k!r}."
+                    )
+            if "outputs" in ind and ind["outputs"] is not None:
+                if not isinstance(ind["outputs"], list) or not all(isinstance(x, str) for x in ind["outputs"]):
+                    raise PresetValidationError(f"indicators[{i}].outputs must be a list of strings.")
         seen_names.add(name)
         seen_safe_names.add(sname)
         defined.update(output_columns_for(ind))
