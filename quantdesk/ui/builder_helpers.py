@@ -45,6 +45,7 @@ CUSTOM_BLOCK_TYPES: List[str] = [
     "Rolling Stat",
     "Bar Shift",
     "Custom Formula",
+    "Pine Script",
 ]
 
 INDICATOR_HELP: Dict[str, str] = {
@@ -73,6 +74,7 @@ INDICATOR_HELP: Dict[str, str] = {
     "Rolling Stat": "Compute rolling Max, Min, Mean, Sum, or Std Dev over N bars.",
     "Bar Shift": "Read a column's value from N bars ago (no lookahead).",
     "Custom Formula": "Write a safe 1-line math expression using OHLCV, prior indicators, and built-in functions.",
+    "Pine Script": "Write or load a multi-line Pine Script v5/v6-style indicator. Inputs become optimizable parameters; plot/plotshape series become rule columns.",
 }
 
 SERIES_MATH_OP_LABELS: Dict[str, str] = {
@@ -129,6 +131,7 @@ _SHORT_PREFIX: Dict[str, str] = {
     "Rolling Stat": "Roll",
     "Bar Shift": "Shift",
     "Custom Formula": "Formula",
+    "Pine Script": "Pine",
 }
 
 
@@ -147,6 +150,8 @@ def suggest_indicator_name(
         base = f"Shift_{params.get('shift', 1)}"
     elif ind_type == "Custom Formula":
         base = "Formula_1"
+    elif ind_type == "Pine Script":
+        base = "Pine_1"
     elif "period" in params:
         base = f"{prefix}_{params['period']}"
     elif "fast" in params and "slow" in params:

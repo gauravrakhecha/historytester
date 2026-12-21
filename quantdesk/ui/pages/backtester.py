@@ -600,7 +600,10 @@ def _build_optimizable():
         if name and name[0].isdigit():
             name = "_" + name
         for k, v in ind.get("params", {}).items():
-            optimizable.append({"label": f"{ind['name']} - {k.capitalize()}", "var": f"{name}_{k}", "val": v})
+            if isinstance(v, bool) or not isinstance(v, (int, float)):
+                continue
+            pk = "".join([c if c.isalnum() else "_" for c in str(k)])
+            optimizable.append({"label": f"{ind['name']} - {str(k).capitalize()}", "var": f"{name}_{pk}", "val": v})
     for i, r in enumerate(st.session_state.get("buy_rules", [])):
         if r.get("is_num"):
             optimizable.append({"label": f"Buy Rule {i+1} Threshold", "var": f"buy_rule_{i}_val", "val": r["var2"]})

@@ -165,8 +165,14 @@ def build_strategy_code(cfg: StrategyConfig) -> str:
     for ind in indicators:
         name = safe_name(ind["name"])
         for k, v in ind.get("params", {}).items():
-            val_repr = repr(v) if isinstance(v, str) else f"{v}"
-            code += f"    {name}_{k} = {val_repr}\n"
+            pk = safe_name(str(k))
+            if isinstance(v, str):
+                val_repr = repr(v)
+            elif isinstance(v, bool):
+                val_repr = "True" if v else "False"
+            else:
+                val_repr = f"{v}"
+            code += f"    {name}_{pk} = {val_repr}\n"
 
     # class-level numeric rule thresholds
     for i, r in enumerate(buy_rules):

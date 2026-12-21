@@ -273,7 +273,10 @@ def _render_indicator_list() -> None:
         col1.write(f"**{ind['name']}**")
         col2.write(f"Type: `{ind['type']}`")
         itype = ind.get("type", "")
-        if itype == "Custom Formula":
+        if itype == "Pine Script":
+            outs = ind.get("output_columns") or ind.get("outputs") or []
+            detail = f"Pine: `{ind.get('pine_title') or 'script'}` → {', '.join(outs) if outs else ind.get('name')}"
+        elif itype == "Custom Formula":
             detail = f"Formula: `{ind.get('formula', '')}`"
         elif itype == "Series Math":
             p = ind.get("params", {}) or {}
@@ -346,6 +349,91 @@ def _render_param_inputs(ind_type: str, available_vars: List[str], key_prefix: s
             key=f"{key_prefix}_sm_place",
             help="Use 'overlay' if the output stays in price units (e.g. High - ATR), or 'panel' for ratios/oscillators.",
         )
+        return params, extra_fields
+
+    if ind_type == "Pine Script":
+        from quantdesk.strategy.pine.engine import inspect_script, pine_indicator_dict
+        from quantdesk.strategy.pine.examples import example_names, get_example
+        from quantdesk.strategy.pine.store import list_scripts, load_script
+
+        src_mode = st.radio(
+            "Script source",
+            ["Built-in example", "Saved local script", "Paste / edit"],
+            horizontal=True,
+            key=f"{key_prefix}_pine_mode",
+        )
+        script = st.session_state.get(f"{key_prefix}_pine_script", get_example("Dual EMA Cross"))
+        if src_mode == "Built-in example":
+            ex = st.selectbox("Example", example_names(), key=f"{key_prefix}_pine_ex")
+            if st.button("Load example into editor", key=f"{key_prefix}_pine_load_ex"):
+                st.session_state[f"{key_prefix}_pine_script"] = get_example(ex)
+                st.rerun()
+            script = st.session_state.get(f"{key_prefix}_pine_script", get_example(ex))
+        elif src_mode == "Saved local script":
+            saved = list_scripts()
+            if not saved:
+                st.info("No saved Pine scripts yet. Create one on the Pine Script Editor page.")
+            else:
+                pick = st.selectbox("Saved script", saved, key=f"{key_prefix}_pine_saved")
+                if st.button("Load saved script", key=f"{key_prefix}_pine_load_saved"):
+                    st.session_state[f"{key_prefix}_pine_script"] = load_script(pick).get("script", "")
+                    st.rerun()
+                script = st.session_state.get(f"{key_prefix}_pine_script", "")
+        script = st.text_area(
+            "Pine Script",
+            value=script,
+            height=260,
+            key=f"{key_prefix}_pine_textarea",
+        )
+        st.session_state[f"{key_prefix}_pine_script"] = script
+        info = inspect_script(script)
+        if not info.ok:
+            for err in info.errors:
+                st.error(err)
+        else:
+            st.caption(
+                f"✅ {info.title} · overlay={info.overlay} · "
+                f"{len(info.inputs)} input(s) · outputs: {', '.join(o['title'] for o in info.outputs)}"
+            )
+            for spec in info.inputs:
+                kind = spec["kind"]
+                key = spec["key"]
+                label = spec["title"] or key
+                default = spec["defval"]
+                wkey = f"{key_prefix}_pine_in_{key}"
+                if kind == "int":
+                    kwargs = {"value": int(default or 0), "step": int(spec["step"] or 1), "key": wkey}
+                    if spec["minval"] is not None:
+                        kwargs["min_value"] = int(spec["minval"])
+                    if spec["maxval"] is not None:
+                        kwargs["max_value"] = int(spec["maxval"])
+                    params[key] = int(st.number_input(label, **kwargs))
+                elif kind == "float":
+                    kwargs = {"value": float(default or 0.0), "step": float(spec["step"] or 0.1), "key": wkey}
+                    if spec["minval"] is not None:
+                        kwargs["min_value"] = float(spec["minval"])
+                    if spec["maxval"] is not None:
+                        kwargs["max_value"] = float(spec["maxval"])
+                    params[key] = float(st.number_input(label, **kwargs))
+                elif kind == "bool":
+                    params[key] = bool(st.checkbox(label, value=bool(default), key=wkey))
+                elif kind == "source":
+                    choices = ["open", "high", "low", "close", "hl2", "hlc3", "ohlc4", "volume"]
+                    cur = str(default or "close")
+                    params[key] = st.selectbox(label, choices, index=choices.index(cur) if cur in choices else 3, key=wkey)
+                elif kind == "string" and spec.get("options"):
+                    opts = [str(x) for x in spec["options"]]
+                    cur = str(default or (opts[0] if opts else ""))
+                    params[key] = st.selectbox(label, opts, index=opts.index(cur) if cur in opts else 0, key=wkey)
+                else:
+                    params[key] = st.text_input(label, value=str(default or ""), key=wkey)
+            extra_fields["script"] = script
+            extra_fields["outputs"] = [o["title"] for o in info.outputs]
+            extra_fields["placement"] = "overlay" if info.overlay else "panel"
+            extra_fields["pine_title"] = info.title
+            extra_fields["_pine_ok"] = True
+        extra_fields.setdefault("script", script)
+        extra_fields.setdefault("_pine_ok", bool(info.ok))
         return params, extra_fields
 
     if ind_type == "Custom Formula":
@@ -440,6 +528,17 @@ def _save_indicator(ind_name: str, ind_type: str, source: str, params: Dict[str,
         except FormulaValidationError as e:
             st.error(f"Invalid Custom Formula: {e}")
             return
+    if ind_type == "Pine Script":
+        from quantdesk.strategy.pine.engine import inspect_script, pine_output_columns
+        info = inspect_script(new_ind.get("script", ""))
+        if not info.ok:
+            st.error(info.errors[0] if info.errors else "Invalid Pine Script.")
+            return
+        new_ind["outputs"] = [o["title"] for o in info.outputs]
+        new_ind["output_columns"] = pine_output_columns(clean_name, new_ind["outputs"])
+        new_ind["placement"] = extra_fields.get("placement") or ("overlay" if info.overlay else "panel")
+        new_ind["pine_title"] = info.title
+        new_ind.pop("_pine_ok", None)
 
     new_inds = existing.copy()
     new_inds.append(new_ind)
@@ -498,7 +597,7 @@ def _render_add_indicator(available_vars: List[str], is_pro: bool) -> None:
             if lego_type in bh.INDICATOR_HELP:
                 st.caption(f"❓ {bh.INDICATOR_HELP[lego_type]}")
 
-            if lego_type == "Custom Formula":
+            if lego_type in ("Custom Formula", "Pine Script"):
                 lego_source = "Close"
             else:
                 src_label = "Series A (Source)" if lego_type == "Series Math" else "Source Data"

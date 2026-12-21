@@ -180,6 +180,9 @@ def _describe_indicator(ind: Dict[str, Any]) -> str:
     if itype == "Bar Shift":
         shift = params.get("shift", 1)
         return f"{name}: {src} shifted back {shift} bar(s)"
+    if itype == "Pine Script":
+        title = ind.get("pine_title") or "Pine Script"
+        return f"{name}: Pine Script `{title}`"
     if itype == "Custom Formula":
         formula = ind.get("formula", "Close")
         return f"{name}: formula `{formula}`"

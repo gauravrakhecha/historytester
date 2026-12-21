@@ -1,20 +1,20 @@
 # Architecture — QuantDesk (Modular Edition, v9.0)
 
-This document explains how **QuantDesk** is structured, how data and execution flow across layers, and how to extend modules cleanly without introducing tight UI or third-party server coupling. It was written for tag v9.0. The package version is **10.1.0**. The current map is [README.md](README.md).
+This document explains how **QuantDesk** is structured, how data and execution flow across layers, and how to extend modules cleanly without introducing tight UI or third-party server coupling. It was written for tag v9.0. The package version is **10.2.0**. The current map is [README.md](README.md).
 
 ## Design Principles
 
 1. **One concern per package.** Data ingestion/cataloging, broker HTTP adapters, no-code strategy compilation, risk/cost modeling, backtesting/optimization, ML rule mining, OpenAlgo canvas visualization, live execution, and Streamlit UI pages live in separate subpackages.
 2. **Backend never imports Streamlit.** Everything under `quantdesk/` outside `quantdesk/ui/` (except optional Streamlit cache shims in `core/cache.py` guarded by script-context detection) runs cleanly inside headless scripts, multiprocessing workers, CI tests, and optional Flask endpoints.
 3. **Zero core dependency on OpenAlgo.** QuantDesk never imports `openalgo` in core strategy, backtest, data, risk, or live modules. It bundles `openalgo-charts` v2.7.5 (Apache-2.0) locally for offline canvas rendering and communicates with OpenAlgo Web / OpenAlgo Desktop strictly over its HTTP JSON v1 contract (`127.0.0.1:5000`). Every one of those calls goes through `quantdesk.execution.openalgo_adapter` (OpenAlgo **2.0.4.2**, REST `/api/v1`).
-4. **AST-sandboxed strategy pipeline & parity.** Every strategy passes `validate_preset()` and `assert_safe_ast()`, and `Custom Formula` blocks pass `assert_safe_formula()` before compilation. Vectorized helpers preserve mathematical parity with baseline implementations (`tests/test_parity.py`).
+4. **AST-sandboxed strategy pipeline & parity.** Every strategy passes `validate_preset()` and `assert_safe_ast()`, `Custom Formula` blocks pass `assert_safe_formula()`, and Pine Script indicators pass the dedicated lexer/parser sandbox (never `eval`/`exec`) before compilation. Vectorized helpers preserve mathematical parity with baseline implementations (`tests/test_parity.py`).
 5. **Nothing user-owned is hard-coded.** Paths, broker credentials, capital, brokerage/slippage, and OpenAlgo endpoints come from `quantdesk/config.py`, SQLite `settings`, or gitignored `.env`.
 
 ## Package Map
 
 ```
-app_main.py                          Thin Streamlit entry shell (auth sidebar, 16-page NAV, dispatch)
-pyproject.toml                       PEP 621 package metadata (v10.1.0), optional [openalgo], quantdesk-live CLI
+app_main.py                          Thin Streamlit entry shell (auth sidebar, 17-page NAV, dispatch)
+pyproject.toml                       PEP 621 package metadata (v10.2.0), optional [openalgo], quantdesk-live CLI
 install.bat / run.bat                Windows uv virtual-environment setup & launcher
 quantdesk/
   config.py                          Paths, defaults, indicator placement & panel guide maps
@@ -50,7 +50,8 @@ quantdesk/
     stops.py                         ATR stop, breakeven stop ratchet
   strategy/
     models.py                        StrategyConfig, RiskManagement, RULE_TIMINGS, safe_name, classify_columns
-    indicators.py                    31 indicator specs + vectorized helpers + AST-safe Custom Formula evaluator
+    indicators.py                    32 indicator specs + vectorized helpers + AST-safe Custom Formula evaluator
+    pine/                            Safe Pine Script v5/v6-style lexer, parser, evaluator, examples, local store
     codegen.py                       Python Strategy class generator (grouped logic, NOT, lookback timing, entry time window)
     compiler.py                      AST-gated bytecode compiler (fresh Strategy subclass per run)
     templates.py                     5 Starter Templates, plain-English translator, sanity warning checker
@@ -84,9 +85,9 @@ quantdesk/
     openalgo_manager.py              OpenAlgo Web/Desktop reachability/latency detector & isolated sidecar helpers
     openalgo_blueprint.py            Headless backtest runner & optional lazy-imported Flask Blueprint
   ui/
-    components.py                    Auth sidebar (Upstox OAuth + OpenAlgo), instrument selector, 16-page NAV
+    components.py                    Auth sidebar (Upstox OAuth + OpenAlgo), instrument selector, 17-page NAV
     builder_helpers.py               Beginner presets, auto-naming, plain-English cards, quick preview runner
-    pages/*.py                       16 modular Streamlit render(ctx) pages
+    pages/*.py                       17 modular Streamlit render(ctx) pages
 tests/                               218 automated checks + headless 16-page AppTest & deep feature verifiers
 docs/archive/                        Historical v5-v8 roadmaps & refactor index kept for reference
 ```

@@ -2,7 +2,7 @@
 setlocal
 cd /d "%~dp0"
 echo ===================================================
-echo   QuantDesk v10.1.0 - One-Click Installer
+echo   QuantDesk v10.2.0 - One-Click Installer
 echo ===================================================
 echo.
 
@@ -42,7 +42,7 @@ if %errorlevel% neq 0 (
 )
 
 echo.
-echo [SUCCESS] QuantDesk v10.1.0 installed!
+echo [SUCCESS] QuantDesk v10.2.0 installed!
 echo   - Launch QuantDesk standalone:      run.bat
 echo   - Optional OpenAlgo Sidecar setup: install_openalgo.bat
 echo   - Launch QuantDesk + OpenAlgo:     run_with_openalgo.bat

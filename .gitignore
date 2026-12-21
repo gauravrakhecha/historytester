@@ -19,6 +19,7 @@ plots/
 quantdesk_data.db
 strategies/
 indicator_presets/
+pine_scripts/
 .master_cache/
 .workflow/*.log
 .workflow/*.tmp

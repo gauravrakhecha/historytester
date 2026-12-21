@@ -33,10 +33,11 @@ _env_data_dir = os.getenv("QUANTDESK_DATA_DIR")
 DEFAULT_DATA_DIR: str = _env_data_dir if _env_data_dir else str(ROOT_DIR / "data")
 STRATEGIES_DIR: Path = ROOT_DIR / "strategies"
 INDICATOR_PRESETS_DIR: Path = ROOT_DIR / "indicator_presets"
+PINE_SCRIPTS_DIR: Path = ROOT_DIR / "pine_scripts"
 PLOTS_DIR: Path = ROOT_DIR / "plots"
 WORKFLOW_DIR: Path = ROOT_DIR / ".workflow"
 
-for _p in (STRATEGIES_DIR, INDICATOR_PRESETS_DIR, PLOTS_DIR):
+for _p in (STRATEGIES_DIR, INDICATOR_PRESETS_DIR, PINE_SCRIPTS_DIR, PLOTS_DIR):
     _p.mkdir(parents=True, exist_ok=True)
 
 # --- BACKTEST DEFAULTS (mirrors original Settings page defaults) ------------
@@ -135,6 +136,7 @@ INDICATOR_PLACEMENT = {
     "Rolling Stat": "overlay",
     "Bar Shift": "overlay",
     "Custom Formula": "panel",
+    "Pine Script": "panel",
 }
 
 # Reference guide-lines drawn inside an indicator's panel (y-values).

@@ -28,6 +28,7 @@ NAV = [
     ("🛠️ Data Management", "data_management", False),
     ("⚙️ Settings", "settings", False),
     ("🛠️ Strategy Builder", "strategy_builder", False),
+    ("📜 Pine Script Editor", "pine_editor", False),
     ("📈 Strategy & Indicator Plotter", "plotter", False),
     ("🚀 Backtester", "backtester", False),
     ("📊 Chart Backtester (Terminal)", "chart_terminal", False),
