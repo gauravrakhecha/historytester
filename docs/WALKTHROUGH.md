@@ -27,7 +27,7 @@ streamlit run app_main.py
 
 On Windows, `install.bat` then `run.bat` does the same with `uv` and prints a v10.3.0 banner.
 
-Open the URL Streamlit prints (port 8501 unless you change it). You should see a sidebar titled **Broker Setup** and a **Navigation** radio with 19 entries. No broker login is required for research pages.
+Open the URL Streamlit prints (port 8501 unless you change it). You should see a sidebar titled **Broker Setup** and a **Navigation** radio with 21 entries. No broker login is required for research pages.
 
 Optional: copy nothing secret into git. `.gitignore` ignores `.env`, `*.db`, `/data/`, `/datalake/`, `strategies/`, `pine_scripts/`, `plots/`, and `.venv/`. Create `.env` only on your machine:
 
@@ -51,11 +51,11 @@ python tests/verify_app.py
 
 On 2026-12-23, package 10.3.0, that pytest command reported 357 passed, 67 skipped, 0 failed (Python 3.12.3). The 10.2.0 run on 2026-12-21 was 336 passed, 67 skipped, 0 failed. The skips are data-backed tests. Point `QUANTDESK_TEST_CSV` at a RELIANCE-style OHLCV CSV if you want them to run. The fallback path in `tests/conftest.py` is not shipped in git.
 
-`verify_app.py` renders every page, including **Data Lake**, **Portfolio Backtester**, and **Pine Script Editor**. With a logged dataset and a compiled strategy it also clicks **Run Backtest**. With an empty download log it cannot click that button, because the button is created only after a file is selected.
+`verify_app.py` renders every page, including **Data Lake**, **Research Lab**, **Portfolio Backtester**, **Underlying F&O Backtester**, and **Pine Script Editor**. With a logged dataset and a compiled strategy it also clicks **Run Backtest**. With an empty download log it cannot click that button, because the button is created only after a file is selected.
 
 ## 2. How the app is laid out
 
-The sidebar broker radio has two choices: **Upstox** and **OpenAlgo**. Zerodha and Dhan fetchers exist in `quantdesk/brokers/` but are not in this radio.
+The sidebar broker radio has two choices: **Upstox** and **OpenAlgo**. Zerodha and Dhan fetchers exist in `quantdesk/brokers/` but are not in this radio. The Navigation radio has 21 entries.
 
 | Radio label | What you do there | Login |
 |---|---|---|
@@ -68,12 +68,14 @@ The sidebar broker radio has two choices: **Upstox** and **OpenAlgo**. Zerodha a
 | Data Hub & OpenAlgo | Catalog, top-up, ZIP, OpenAlgo status | Top-up needs a login |
 | Data Management | ZIP backup and catalog rebuild | No |
 | Data Lake | ISIN-keyed DuckDB/Parquet lake, aliases, actions, universes | No |
+| Research Lab | Market DNA, event forensics, pattern store, analog scan | No |
 | Settings | Charges, instruments, rules, import/export | No |
 | Strategy Builder | No-code rules and **Execute on options** | No |
 | Pine Script Editor | Write, validate, save, and preview Pine-style indicators | No |
 | Strategy & Indicator Plotter | Signals on a chart before a backtest | No |
 | Backtester | Single file, batch, optimizer, options, walk-forward | No |
 | Portfolio Backtester | Shared-capital universe backtest on the data lake | No |
+| Underlying F&O Backtester | Index signals filled on real option or futures candles | No |
 | Chart Backtester (Terminal) | Replay terminal | No |
 | Backtest Results | Saved runs | No |
 | Live Monitor & Deploy | Paper, alert-only, or confirmed live | Orders need OpenAlgo |
@@ -292,6 +294,10 @@ Heading: **Backup & Recovery**. The radio still says **Data Management**.
 
 Heading: **Data Lake**. The lake lives in gitignored `datalake/` (override with `QUANTDESK_DATALAKE_DIR`). Instruments are keyed by ISIN. Tabs cover ingest (local Parquet/CSV, NSE/BSE Bhavcopy, or the download log from Upstox/OpenAlgo adapters), coverage and session gaps, corporate actions with a raw-versus-adjusted preview, symbol aliases for renames and dual listings, named universes with optional point-in-time dates, and DuckDB cross-sectional scans. Delisted names stay in the lake.
 
+### Research Lab
+
+Heading: **Research Lab**. Load a symbol or universe from the lake, or a local Parquet/CSV. **Market DNA** reports Hurst, variance ratio, lag autocorrelation, volatility clustering, ATR compression percentile, skew/kurtosis, and time-of-day edge when the bars are intraday, then recommends strategy families after a transaction-cost hurdle. **Event Forensics** scans flash trends, volatility-expansion breakouts, gap-and-go, and exhaustion reversals. Pre-event vectors use only the bars before the fire. **Pattern Store** writes labelled vectors to DuckDB tables `pattern_runs` and `pattern_vectors` in the lake catalog. Promotion requires purged/embargoed walk-forward, Deflated Sharpe, and BH-FDR. **Analog Scanner** ranks stored vectors by cosine or Euclidean similarity and shows the empirical forward-return distribution.
+
 ## 5. Build a strategy
 
 Open **Strategy Builder**. Heading: **No-Code Strategy Builder**.
@@ -412,6 +418,10 @@ Pass and fail use Settings → robustness thresholds. A missing metric is not co
 ### Portfolio Backtester
 
 Open **Portfolio Backtester**. Heading is the same. Choose a Data Lake universe or a folder of Parquet/CSV files. Set shared capital, max concurrent positions, sizing (equal weight, fixed ₹ per slot, or ATR risk), rebalance schedule, ranking model or compiled Strategy Builder / Pine score, sector cap, circuit filter, volume-participation cap, and India charges. **Run Portfolio Backtest** draws the equity and drawdown chart, CAGR, Sharpe, Sortino, Calmar, win rate, turnover, average exposure, monthly returns, per-symbol and per-sector P&L, and a downloadable trade ledger.
+
+### Underlying F&O Backtester
+
+Open **Underlying F&O Backtester**. Heading is the same. Signals come from the compiled Strategy Builder / Pine strategy or from manual timestamps. Stop, target, and trailing stop are evaluated on the underlying index in points, percent, or ATR. Dual-mode can add a derivative-level hard stop. Options fills read real expired-contract candles from a PremiumStore folder. Futures fills read a real futures candle file. A missing contract is skipped with a warning. Modelled premiums are refused. The ledger stores underlying entry/exit, derivative entry/exit, lot, India charges, and P&L.
 
 ## 8. Chart terminal
 
