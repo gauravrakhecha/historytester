@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+- **ISIN-keyed data lake.** DuckDB catalog plus partitioned Parquet under gitignored `datalake/`. Instruments, symbol aliases, listing/delisting dates, corporate actions, and named universes live in the catalog. Incremental ingest accepts QuantDesk Parquet/CSV, NSE/BSE Bhavcopy CSVs, and files already downloaded through the Upstox/OpenAlgo adapters. Queries can return raw or backward-adjusted OHLCV.
+- **Portfolio Backtester.** Shared-capital universe runs with max positions, equal-weight / fixed-₹ / ATR sizing, daily/weekly/monthly/signal rebalance, sector caps, circuit-limit filters, volume-participation caps, and the existing India charge model. The Streamlit page shows equity/drawdown, CAGR, Sharpe, Sortino, Calmar, win rate, turnover, exposure, monthly returns, attribution, and a trade-ledger CSV.
+
+`python -m pytest tests/` on 2026-12-23 (Python 3.12.3): **357 passed, 67 skipped, 0 failed**. `python tests/verify_app.py` rendered all 19 pages and ran the scripted Backtester click against a local sample dataset.
+
 ## [10.2.0] - 2026-12-21
 
 Package version **10.2.0** (`pyproject.toml`, `quantdesk/__init__.py`, launcher banners). GitHub-release text: [docs/RELEASE_NOTES_v10_2.md](docs/RELEASE_NOTES_v10_2.md). How to use it: [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md). This changelog entry does not create the git tag.

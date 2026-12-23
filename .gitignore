@@ -11,6 +11,7 @@
 *.db-wal
 *.db-shm
 /data/
+/datalake/
 /services/
 backups/
 plots/

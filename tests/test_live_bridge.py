@@ -784,7 +784,7 @@ def test_live_deploy_nav_and_apptest_dry_run_and_export(tmp_path, monkeypatch):
     from quantdesk.live.signal_runner import read_live_events
     from quantdesk.ui.components import NAV
 
-    assert len(NAV) == 17
+    assert len(NAV) == 19
     assert ("🚦 Live Monitor & Deploy", "live_deploy", False) in NAV
 
     _isolate_db_and_workflow(tmp_path, monkeypatch)

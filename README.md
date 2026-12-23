@@ -85,7 +85,7 @@ flowchart LR
 - Compiled strategies pass `validate_preset()` and `assert_safe_ast()` before `exec`. Custom formulas pass `assert_safe_formula()`.
 - India charges from `quantdesk/costs/india.py` are applied inside the backtest, not only on a report after the fact.
 
-## The 17 pages
+## The 19 pages
 
 The sidebar radio is the navigation. Labels below are the radio labels in `quantdesk/ui/components.py`. Broker pages stop with an authentication notice until Upstox or OpenAlgo is connected. The other pages run with no login.
 
@@ -99,11 +99,13 @@ The sidebar radio is the navigation. Labels below are the radio labels in `quant
 | Download Logs | `quantdesk/ui/pages/download_logs.py` | No |
 | Data Hub & OpenAlgo | `quantdesk/ui/pages/data_hub.py` | No (top-up needs a login) |
 | Data Management | `quantdesk/ui/pages/data_management.py` | No |
+| Data Lake | `quantdesk/ui/pages/data_lake.py` | No |
 | Settings | `quantdesk/ui/pages/settings.py` | No |
 | Strategy Builder | `quantdesk/ui/pages/strategy_builder.py` | No |
 | Pine Script Editor | `quantdesk/ui/pages/pine_editor.py` | No |
 | Strategy & Indicator Plotter | `quantdesk/ui/pages/plotter.py` | No |
 | Backtester | `quantdesk/ui/pages/backtester.py` | No |
+| Portfolio Backtester | `quantdesk/ui/pages/portfolio_backtester.py` | No |
 | Chart Backtester (Terminal) | `quantdesk/ui/pages/chart_terminal.py` | No |
 | Backtest Results | `quantdesk/ui/pages/results.py` | No |
 | Live Monitor & Deploy | `quantdesk/ui/pages/live_deploy.py` | No (orders need OpenAlgo) |
@@ -219,7 +221,7 @@ python -m pytest tests/ -q
 python tests/verify_app.py
 ```
 
-`python -m pytest tests/` on 2026-12-21, Python 3.12.3, package 10.2.0: **336 passed, 67 skipped, 0 failed**. The 10.1.0 run on 2026-12-18 was **304 passed, 67 skipped, 0 failed**. Every skip is `sample CSV not present; set QUANTDESK_TEST_CSV`. The default path in `tests/conftest.py` is a maintainer Windows file that is not in the git tree. `tests/verify_app.py` rendered all 17 pages with no login and completed the scripted **Run Backtest** click after a local sample dataset was logged. That button is drawn only after a dataset exists and a strategy has been compiled.
+`python -m pytest tests/` on 2026-12-23, Python 3.12.3, package 10.2.0 plus the data lake and portfolio backtester: **357 passed, 67 skipped, 0 failed**. The 10.2.0 run on 2026-12-21 was **336 passed, 67 skipped, 0 failed**. Every skip is `sample CSV not present; set QUANTDESK_TEST_CSV`. The default path in `tests/conftest.py` is a maintainer Windows file that is not in the git tree. `tests/verify_app.py` rendered all 19 pages with no login and completed the scripted **Run Backtest** click after a local sample dataset was logged. That button is drawn only after a dataset exists and a strategy has been compiled.
 
 `tests/test_downloader.py` is part of the suite and passed in this environment. Ignore it only if asyncio socketpair is blocked (some locked-down Windows hosts).
 

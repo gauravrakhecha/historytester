@@ -37,6 +37,7 @@ dependencies = [
     "hmmlearn>=0.3.0",
     "statsmodels>=0.14",
     "quantstats>=0.0.81",
+    "duckdb>=1.1",
 ]
 
 [project.optional-dependencies]
