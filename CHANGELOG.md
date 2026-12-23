@@ -1,5 +1,18 @@
 # Changelog
 
+## [10.3.0] - 2026-12-23
+
+Package version **10.3.0** (`pyproject.toml`, `quantdesk/__init__.py`, launcher banners). GitHub-release text: [docs/RELEASE_NOTES_v10_3.md](docs/RELEASE_NOTES_v10_3.md). How to use it: [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md). This changelog entry does not create the git tag.
+
+Covers [#17](https://github.com/gauravrakhecha/historytester/pull/17) (ISIN-keyed DuckDB + Parquet Data Lake and Multi-Symbol Portfolio Backtester).
+
+- **ISIN-keyed data lake.** DuckDB catalog plus partitioned Parquet under gitignored `datalake/`. Instruments, symbol aliases, listing/delisting dates, corporate actions, and named universes live in the catalog. Incremental ingest accepts QuantDesk Parquet/CSV, NSE/BSE Bhavcopy CSVs, and files already downloaded through the Upstox/OpenAlgo adapters. Queries can return raw or backward-adjusted OHLCV. Delisted names stay in the lake.
+- **Data Lake page.** Ingest/sync, coverage and session gaps, corporate actions with a raw-versus-adjusted preview, symbol aliases, universes with optional point-in-time dates, and DuckDB cross-sectional scans.
+- **Portfolio Backtester.** Shared-capital universe runs with max positions, equal-weight / fixed-₹ / ATR sizing, daily/weekly/monthly/signal rebalance, sector caps, circuit-limit filters, volume-participation caps, and the existing India charge model. Ranking models, compiled Strategy Builder signals, and Pine scores are supported. The Streamlit page shows equity/drawdown, CAGR, Sharpe, Sortino, Calmar, win rate, turnover, exposure, monthly returns, attribution, and a trade-ledger CSV.
+- **Sidebar.** Navigation now has 19 pages.
+
+`python -m pytest tests/` on 2026-12-23 (Python 3.12.3): **357 passed, 67 skipped, 0 failed**. All 67 skips are a missing local sample CSV (`QUANTDESK_TEST_CSV`). `python tests/verify_app.py` rendered all 19 pages and ran the scripted Backtester click against a local sample dataset.
+
 ## [10.2.0] - 2026-12-21
 
 Package version **10.2.0** (`pyproject.toml`, `quantdesk/__init__.py`, launcher banners). GitHub-release text: [docs/RELEASE_NOTES_v10_2.md](docs/RELEASE_NOTES_v10_2.md). How to use it: [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md). This changelog entry does not create the git tag.

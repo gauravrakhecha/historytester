@@ -2,7 +2,7 @@
 setlocal
 cd /d "%~dp0"
 echo ===================================================
-echo   QuantDesk v10.2.0 - Market Data & Quant Workstation
+echo   QuantDesk v10.3.0 - Market Data & Quant Workstation
 echo ===================================================
 echo.
 

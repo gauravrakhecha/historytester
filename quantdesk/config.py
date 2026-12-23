@@ -36,6 +36,9 @@ INDICATOR_PRESETS_DIR: Path = ROOT_DIR / "indicator_presets"
 PINE_SCRIPTS_DIR: Path = ROOT_DIR / "pine_scripts"
 PLOTS_DIR: Path = ROOT_DIR / "plots"
 WORKFLOW_DIR: Path = ROOT_DIR / ".workflow"
+# Local analytical lake (DuckDB catalog + partitioned Parquet). Gitignored.
+_env_lake_dir = os.getenv("QUANTDESK_DATALAKE_DIR")
+DATALAKE_DIR: Path = Path(_env_lake_dir) if _env_lake_dir else (ROOT_DIR / "datalake")
 
 for _p in (STRATEGIES_DIR, INDICATOR_PRESETS_DIR, PINE_SCRIPTS_DIR, PLOTS_DIR):
     _p.mkdir(parents=True, exist_ok=True)

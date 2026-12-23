@@ -4,10 +4,11 @@ A page-by-page guide to the Streamlit app on `main`. Radio labels match `NAV` in
 
 This guide matches the code. It does not invent results. Where a number is a seed default, it is the default in `quantdesk/costs/trading_rules.py`, `quantdesk/costs/india.py`, or `quantdesk/config.py`.
 
-The installed package version is **10.2.0**. See [RELEASE_NOTES_v10_2.md](RELEASE_NOTES_v10_2.md). v10.1 notes stay in [RELEASE_NOTES_v10_1.md](RELEASE_NOTES_v10_1.md). v10 notes stay in [RELEASE_NOTES_v10.md](RELEASE_NOTES_v10.md). This guide does not create a git tag.
+The installed package version is **10.3.0**. See [RELEASE_NOTES_v10_3.md](RELEASE_NOTES_v10_3.md). v10.2 notes stay in [RELEASE_NOTES_v10_2.md](RELEASE_NOTES_v10_2.md). v10.1 notes stay in [RELEASE_NOTES_v10_1.md](RELEASE_NOTES_v10_1.md). v10 notes stay in [RELEASE_NOTES_v10.md](RELEASE_NOTES_v10.md). This guide does not create a git tag.
 
 Related notes:
 
+- [RELEASE_NOTES_v10_3.md](RELEASE_NOTES_v10_3.md)
 - [RELEASE_NOTES_v10_2.md](RELEASE_NOTES_v10_2.md)
 - [bse-charges-and-reference.md](bse-charges-and-reference.md)
 - [trading-rules-settings.md](trading-rules-settings.md)
@@ -24,11 +25,11 @@ pip install -r requirements.txt
 streamlit run app_main.py
 ```
 
-On Windows, `install.bat` then `run.bat` does the same with `uv` and prints a v10.2.0 banner.
+On Windows, `install.bat` then `run.bat` does the same with `uv` and prints a v10.3.0 banner.
 
-Open the URL Streamlit prints (port 8501 unless you change it). You should see a sidebar titled **Broker Setup** and a **Navigation** radio with 17 entries. No broker login is required for research pages.
+Open the URL Streamlit prints (port 8501 unless you change it). You should see a sidebar titled **Broker Setup** and a **Navigation** radio with 19 entries. No broker login is required for research pages.
 
-Optional: copy nothing secret into git. `.gitignore` ignores `.env`, `*.db`, `/data/`, `strategies/`, `pine_scripts/`, `plots/`, and `.venv/`. Create `.env` only on your machine:
+Optional: copy nothing secret into git. `.gitignore` ignores `.env`, `*.db`, `/data/`, `/datalake/`, `strategies/`, `pine_scripts/`, `plots/`, and `.venv/`. Create `.env` only on your machine:
 
 ```
 UPSTOX_API_KEY=
@@ -48,9 +49,9 @@ python -m pytest tests/ -q
 python tests/verify_app.py
 ```
 
-On 2026-12-21, package 10.2.0, that pytest command reported 336 passed, 67 skipped, 0 failed (Python 3.12.3). The 10.1.0 run on 2026-12-18 was 304 passed, 67 skipped, 0 failed. The skips are data-backed tests. Point `QUANTDESK_TEST_CSV` at a RELIANCE-style OHLCV CSV if you want them to run. The fallback path in `tests/conftest.py` is not shipped in git.
+On 2026-12-23, package 10.3.0, that pytest command reported 357 passed, 67 skipped, 0 failed (Python 3.12.3). The 10.2.0 run on 2026-12-21 was 336 passed, 67 skipped, 0 failed. The skips are data-backed tests. Point `QUANTDESK_TEST_CSV` at a RELIANCE-style OHLCV CSV if you want them to run. The fallback path in `tests/conftest.py` is not shipped in git.
 
-`verify_app.py` renders every page, including **Pine Script Editor**. With a logged dataset and a compiled strategy it also clicks **Run Backtest**. With an empty download log it cannot click that button, because the button is created only after a file is selected.
+`verify_app.py` renders every page, including **Data Lake**, **Portfolio Backtester**, and **Pine Script Editor**. With a logged dataset and a compiled strategy it also clicks **Run Backtest**. With an empty download log it cannot click that button, because the button is created only after a file is selected.
 
 ## 2. How the app is laid out
 
@@ -66,11 +67,13 @@ The sidebar broker radio has two choices: **Upstox** and **OpenAlgo**. Zerodha a
 | Download Logs | Rows in `downloads_log` | No |
 | Data Hub & OpenAlgo | Catalog, top-up, ZIP, OpenAlgo status | Top-up needs a login |
 | Data Management | ZIP backup and catalog rebuild | No |
+| Data Lake | ISIN-keyed DuckDB/Parquet lake, aliases, actions, universes | No |
 | Settings | Charges, instruments, rules, import/export | No |
 | Strategy Builder | No-code rules and **Execute on options** | No |
 | Pine Script Editor | Write, validate, save, and preview Pine-style indicators | No |
 | Strategy & Indicator Plotter | Signals on a chart before a backtest | No |
 | Backtester | Single file, batch, optimizer, options, walk-forward | No |
+| Portfolio Backtester | Shared-capital universe backtest on the data lake | No |
 | Chart Backtester (Terminal) | Replay terminal | No |
 | Backtest Results | Saved runs | No |
 | Live Monitor & Deploy | Paper, alert-only, or confirmed live | Orders need OpenAlgo |
@@ -285,6 +288,10 @@ Heading: **Backup & Recovery**. The radio still says **Data Management**.
 
 **Create Full Backup** zips the database and the local data folder, then offers a download. **Start Recovery Scan** rebuilds the database index from files on disk (`quantdesk/data/recovery.py`).
 
+### Data Lake
+
+Heading: **Data Lake**. The lake lives in gitignored `datalake/` (override with `QUANTDESK_DATALAKE_DIR`). Instruments are keyed by ISIN. Tabs cover ingest (local Parquet/CSV, NSE/BSE Bhavcopy, or the download log from Upstox/OpenAlgo adapters), coverage and session gaps, corporate actions with a raw-versus-adjusted preview, symbol aliases for renames and dual listings, named universes with optional point-in-time dates, and DuckDB cross-sectional scans. Delisted names stay in the lake.
+
 ## 5. Build a strategy
 
 Open **Strategy Builder**. Heading: **No-Code Strategy Builder**.
@@ -402,6 +409,10 @@ After a grid or Optuna run the Backtester draws **Robustness panel**. It does no
 
 Pass and fail use Settings → robustness thresholds. A missing metric is not counted as a failure and is not replaced with a stand-in number.
 
+### Portfolio Backtester
+
+Open **Portfolio Backtester**. Heading is the same. Choose a Data Lake universe or a folder of Parquet/CSV files. Set shared capital, max concurrent positions, sizing (equal weight, fixed ₹ per slot, or ATR risk), rebalance schedule, ranking model or compiled Strategy Builder / Pine score, sector cap, circuit filter, volume-participation cap, and India charges. **Run Portfolio Backtest** draws the equity and drawdown chart, CAGR, Sharpe, Sortino, Calmar, win rate, turnover, average exposure, monthly returns, per-symbol and per-sector P&L, and a downloadable trade ledger.
+
 ## 8. Chart terminal
 
 Open **Chart Backtester (Terminal)**. Heading is the same.
@@ -515,7 +526,7 @@ python -m quantdesk.live.signal_runner --preset strategies/my_strat.json --symbo
 
 ## Known limitations
 
-The package version is 10.2.0. A git tag and a GitHub Release are not created by this branch.
+The package version is 10.3.0. A git tag and a GitHub Release are not created by this branch.
 
 1. BSE exchange history before 1 Oct 2024 is an unverified OpenAlgo overlay. Confirmed BSE notice work in this repo for the statutory row is notice 20240927-37 (₹3,250 per crore from 2024-10-01, index futures nil). SENSEX 50 options and stock options at ₹500 per crore in that notice are not a separate segment.
 2. Expiry weekdays are not adjusted for trading holidays.

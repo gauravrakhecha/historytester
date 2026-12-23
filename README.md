@@ -1,20 +1,30 @@
-# QuantDesk v10.2.0
+# QuantDesk v10.3.0
 
 QuantDesk is a local Python research terminal for Indian equities, indices, futures, and options. It downloads and stores market data, builds strategies without writing strategy code, backtests them with dated NSE and BSE charges, and can send the same strategy to [OpenAlgo](https://github.com/marketcalls/openalgo) for analyzer (paper) or live execution.
 
 QuantDesk owns research, data, backtesting, optimization, and the Streamlit UI. OpenAlgo owns broker login and order routing. QuantDesk does not import the OpenAlgo package. It talks to a local OpenAlgo server over HTTP `POST /api/v1`.
 
-**Start here:** [end-to-end walkthrough](docs/WALKTHROUGH.md) · [v10.2.0 release notes](docs/RELEASE_NOTES_v10_2.md) · [changelog](CHANGELOG.md)
+**Start here:** [end-to-end walkthrough](docs/WALKTHROUGH.md) · [v10.3.0 release notes](docs/RELEASE_NOTES_v10_3.md) · [changelog](CHANGELOG.md)
 
 ## Version on this branch
 
 | What | Value in this tree |
 |---|---|
-| Docs target | v10.2.0 (this README, the walkthrough, and the release notes) |
-| Last git tag | `v9.0` (this branch does not create the v10.2.0 tag) |
-| Installed package | **`10.2.0`** in [`pyproject.toml`](pyproject.toml) and [`quantdesk/__init__.py`](quantdesk/__init__.py) |
+| Docs target | v10.3.0 (this README, the walkthrough, and the release notes) |
+| Last git tag | `v9.0` (this branch does not create the v10.3.0 tag) |
+| Installed package | **`10.3.0`** in [`pyproject.toml`](pyproject.toml) and [`quantdesk/__init__.py`](quantdesk/__init__.py) |
 
-`tests/test_live_bridge.py` asserts `__version__ == "10.2.0"`. `install.bat`, `run.bat`, and `run_with_openalgo.bat` print v10.2.0. A git tag and a GitHub Release are still a separate step. v10.1 notes stay in [docs/RELEASE_NOTES_v10_1.md](docs/RELEASE_NOTES_v10_1.md). v10 notes stay in [docs/RELEASE_NOTES_v10.md](docs/RELEASE_NOTES_v10.md).
+`tests/test_live_bridge.py` asserts `__version__ == "10.3.0"`. `install.bat`, `run.bat`, and `run_with_openalgo.bat` print v10.3.0. A git tag and a GitHub Release are still a separate step. v10.2 notes stay in [docs/RELEASE_NOTES_v10_2.md](docs/RELEASE_NOTES_v10_2.md). v10.1 notes stay in [docs/RELEASE_NOTES_v10_1.md](docs/RELEASE_NOTES_v10_1.md). v10 notes stay in [docs/RELEASE_NOTES_v10.md](docs/RELEASE_NOTES_v10.md).
+
+## What changed in 10.3.0
+
+Shipped from [#17](https://github.com/gauravrakhecha/historytester/pull/17). The 10.2.0 research terminal below is unchanged in charges, options premiums, the robustness panel, the Pine Script engine, the OpenAlgo gateway, and order routing.
+
+- **Data Lake.** New sidebar page. Instruments are keyed by ISIN. Symbol aliases cover renames and dual NSE/BSE listings. Delisted names stay in the lake. Bars live in partitioned Parquet under gitignored `datalake/` and are queried through DuckDB. Ingest accepts QuantDesk Parquet/CSV, NSE/BSE Bhavcopy CSVs, and files already downloaded through the Upstox/OpenAlgo adapters. Corporate actions produce backward-adjusted OHLCV. Named universes support optional point-in-time dates.
+- **Portfolio Backtester.** New sidebar page. Shared cash, max concurrent positions, equal-weight / fixed ₹ / ATR sizing, daily / weekly / monthly / signal rebalance, and sector caps. Ranking models, compiled Strategy Builder signals, and Pine scores are supported. Circuit-limit filters, volume-participation caps, min turnover, and the India charge model apply on fills. The page shows equity and drawdown, CAGR, Sharpe, Sortino, Calmar, win rate, turnover, exposure, monthly returns, attribution, and a trade-ledger CSV.
+- **Sidebar.** Navigation now has 19 pages.
+
+Details: [docs/RELEASE_NOTES_v10_3.md](docs/RELEASE_NOTES_v10_3.md) and [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md).
 
 ## What changed in 10.2.0
 
@@ -85,7 +95,7 @@ flowchart LR
 - Compiled strategies pass `validate_preset()` and `assert_safe_ast()` before `exec`. Custom formulas pass `assert_safe_formula()`.
 - India charges from `quantdesk/costs/india.py` are applied inside the backtest, not only on a report after the fact.
 
-## The 17 pages
+## The 19 pages
 
 The sidebar radio is the navigation. Labels below are the radio labels in `quantdesk/ui/components.py`. Broker pages stop with an authentication notice until Upstox or OpenAlgo is connected. The other pages run with no login.
 
@@ -99,11 +109,13 @@ The sidebar radio is the navigation. Labels below are the radio labels in `quant
 | Download Logs | `quantdesk/ui/pages/download_logs.py` | No |
 | Data Hub & OpenAlgo | `quantdesk/ui/pages/data_hub.py` | No (top-up needs a login) |
 | Data Management | `quantdesk/ui/pages/data_management.py` | No |
+| Data Lake | `quantdesk/ui/pages/data_lake.py` | No |
 | Settings | `quantdesk/ui/pages/settings.py` | No |
 | Strategy Builder | `quantdesk/ui/pages/strategy_builder.py` | No |
 | Pine Script Editor | `quantdesk/ui/pages/pine_editor.py` | No |
 | Strategy & Indicator Plotter | `quantdesk/ui/pages/plotter.py` | No |
 | Backtester | `quantdesk/ui/pages/backtester.py` | No |
+| Portfolio Backtester | `quantdesk/ui/pages/portfolio_backtester.py` | No |
 | Chart Backtester (Terminal) | `quantdesk/ui/pages/chart_terminal.py` | No |
 | Backtest Results | `quantdesk/ui/pages/results.py` | No |
 | Live Monitor & Deploy | `quantdesk/ui/pages/live_deploy.py` | No (orders need OpenAlgo) |
@@ -219,7 +231,7 @@ python -m pytest tests/ -q
 python tests/verify_app.py
 ```
 
-`python -m pytest tests/` on 2026-12-21, Python 3.12.3, package 10.2.0: **336 passed, 67 skipped, 0 failed**. The 10.1.0 run on 2026-12-18 was **304 passed, 67 skipped, 0 failed**. Every skip is `sample CSV not present; set QUANTDESK_TEST_CSV`. The default path in `tests/conftest.py` is a maintainer Windows file that is not in the git tree. `tests/verify_app.py` rendered all 17 pages with no login and completed the scripted **Run Backtest** click after a local sample dataset was logged. That button is drawn only after a dataset exists and a strategy has been compiled.
+`python -m pytest tests/` on 2026-12-23, Python 3.12.3, package 10.3.0: **357 passed, 67 skipped, 0 failed**. The 10.2.0 run on 2026-12-21 was **336 passed, 67 skipped, 0 failed**. Every skip is `sample CSV not present; set QUANTDESK_TEST_CSV`. The default path in `tests/conftest.py` is a maintainer Windows file that is not in the git tree. `tests/verify_app.py` rendered all 19 pages with no login and completed the scripted **Run Backtest** click after a local sample dataset was logged. That button is drawn only after a dataset exists and a strategy has been compiled.
 
 `tests/test_downloader.py` is part of the suite and passed in this environment. Ignore it only if asyncio socketpair is blocked (some locked-down Windows hosts).
 
@@ -229,14 +241,14 @@ Some chart tests set `NUMBA_CACHE_DIR` because a dependency may write a Numba ca
 
 ```
 app_main.py                 Streamlit shell
-pyproject.toml              package metadata 10.2.0, package data, optional [openalgo], quantdesk-live
+pyproject.toml              package metadata 10.3.0, package data, optional [openalgo], quantdesk-live
 quantdesk/config.py         paths and defaults
 quantdesk/core/             db, settings, logging, settings import/export
 quantdesk/costs/            India charges, reference tables, instrument rows, trading rules
-quantdesk/data/             loader, catalog, quality, holidays, option premiums
+quantdesk/data/             loader, catalog, quality, holidays, option premiums, data lake
 quantdesk/brokers/          Upstox, OpenAlgo, and legacy Zerodha/Dhan fetchers
 quantdesk/strategy/         builder models, 32 indicator types, Pine engine, compiler, export
-quantdesk/backtest/         engine, optimizer, walk-forward, options premiums, robustness
+quantdesk/backtest/         engine, optimizer, walk-forward, options premiums, robustness, portfolio
 quantdesk/execution/        OpenAlgoAdapter and analyzer paper report
 quantdesk/live/             risk guard and signal runner
 quantdesk/ui/pages/         one module per page, plus settings_rules.py
@@ -266,10 +278,11 @@ Third-party notices:
 ## More documents
 
 - [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md) — page-by-page use
+- [docs/RELEASE_NOTES_v10_3.md](docs/RELEASE_NOTES_v10_3.md) — text for the v10.3.0 GitHub release
 - [docs/RELEASE_NOTES_v10_2.md](docs/RELEASE_NOTES_v10_2.md) — text for the v10.2.0 GitHub release
 - [docs/RELEASE_NOTES_v10_1.md](docs/RELEASE_NOTES_v10_1.md) — text for the v10.1.0 GitHub release
 - [docs/RELEASE_NOTES_v10.md](docs/RELEASE_NOTES_v10.md) — text for the v10.0.0 release
-- [CHANGELOG.md](CHANGELOG.md) — history from earlier tags through 10.2.0
+- [CHANGELOG.md](CHANGELOG.md) — history from earlier tags through 10.3.0
 - [docs/bse-charges-and-reference.md](docs/bse-charges-and-reference.md)
 - [docs/trading-rules-settings.md](docs/trading-rules-settings.md)
 - [docs/options-premium-backtests.md](docs/options-premium-backtests.md)

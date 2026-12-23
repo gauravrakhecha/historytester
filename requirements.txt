@@ -19,3 +19,4 @@ hurst>=0.0.5
 hmmlearn>=0.3.0
 statsmodels>=0.14
 quantstats>=0.0.81
+duckdb>=1.1

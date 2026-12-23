@@ -1,8 +1,8 @@
 {
   "project": "QuantDesk — Modular Market Data, No-Code Research & OpenAlgo Execution Suite",
-  "as_of": "2026-12-21",
-  "current_version": "v10.2.0",
-  "one_line_status": "Package version 10.2.0. Pine Script v5/v6-style Custom Indicator Engine and Editor: sandboxed lexer/parser/evaluator, generic example scripts, gitignored local script store, and Pine indicators in Strategy Builder, Plotter, Backtester, Optimizer, and Chart Backtester. The v10.2.0 git tag is not created on this branch.",
+  "as_of": "2026-12-23",
+  "current_version": "v10.3.0",
+  "one_line_status": "Package version 10.3.0. ISIN-keyed DuckDB + Parquet Data Lake and Multi-Symbol Portfolio Backtester. The sidebar has 19 pages. The v10.3.0 git tag is not created on this branch.",
   "milestones": {
     "v7_1_trustworthy_core": "DONE — AST sandbox + preset validation, real India statutory charges, risk-% sizing, ATR/breakeven/scale-out/time stops, adaptive Kelly sizing.",
     "v8_0_to_v8_2": "DONE — Data integrity (ChunkDownloadError + NSE calendar quality gate), HTF causality + tax CSV export + root flat layout.",
@@ -52,7 +52,7 @@
     ".venv\\Scripts\\python.exe tests/verify_features.py"
   ],
   "how_to_publish_new_version": [
-    "1. Run pytest (--ignore=tests/test_downloader.py), verify_app.py (17 pages), and verify_features.py.",
+    "1. Run pytest (--ignore=tests/test_downloader.py), verify_app.py (19 pages), and verify_features.py.",
     "2. Build clean archive excluding .env, *.db, .venv, __pycache__, .master_cache, .workflow logs, plots, strategies, and run secret scan.",
     "3. Clone primary repo, update root files preserving .git and .workflow/modlog.py, verify git grep secret scan + compileall.",
     "4. Commit, tag vX.Y, push main + tag, create GitHub release, and sync sambhav mirror."
