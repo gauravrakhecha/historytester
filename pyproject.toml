@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "quantdesk"
-version = "10.2.0"
+version = "10.3.0"
 description = "Unified Indian market data downloader, no-code strategy builder, and backtesting engine"
 readme = "README.md"
 license = {text = "AGPL-3.0-or-later"}

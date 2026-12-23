@@ -1,6 +1,6 @@
 # Architecture — QuantDesk (Modular Edition, v9.0)
 
-This document explains how **QuantDesk** is structured, how data and execution flow across layers, and how to extend modules cleanly without introducing tight UI or third-party server coupling. It was written for tag v9.0. The package version is **10.2.0**. The current map is [README.md](README.md).
+This document explains how **QuantDesk** is structured, how data and execution flow across layers, and how to extend modules cleanly without introducing tight UI or third-party server coupling. It was written for tag v9.0. The package version is **10.3.0**. The current map is [README.md](README.md).
 
 ## Design Principles
 
@@ -14,7 +14,7 @@ This document explains how **QuantDesk** is structured, how data and execution f
 
 ```
 app_main.py                          Thin Streamlit entry shell (auth sidebar, 19-page NAV, dispatch)
-pyproject.toml                       PEP 621 package metadata (v10.2.0), optional [openalgo], quantdesk-live CLI
+pyproject.toml                       PEP 621 package metadata (v10.3.0), optional [openalgo], quantdesk-live CLI
 install.bat / run.bat                Windows uv virtual-environment setup & launcher
 quantdesk/
   config.py                          Paths, defaults, indicator placement & panel guide maps
