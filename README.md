@@ -26,6 +26,12 @@ Shipped from [#17](https://github.com/gauravrakhecha/historytester/pull/17). The
 
 Details: [docs/RELEASE_NOTES_v10_3.md](docs/RELEASE_NOTES_v10_3.md) and [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md).
 
+## Unreleased on this branch
+
+- **Research Lab.** Market DNA profiler (Hurst, variance ratio, lag autocorrelation, volatility clustering, ATR compression, time-of-day edge, skew/kurtosis) with a cost-hurdle strategy recommender. Flash-trend, volatility-expansion, gap-and-go, and exhaustion detectors snapshot zero-lookahead pre-event vectors into DuckDB `pattern_runs` / `pattern_vectors` under gitignored `datalake/`. Analog search uses cosine or Euclidean similarity. Promotion requires purged/embargoed walk-forward, Deflated Sharpe, and BH-FDR.
+- **Underlying-Driven F&O Backtester.** Entries, SL, target, and trailing SL are evaluated on the underlying index. Fills use real option or futures candles only. Missing contracts are skipped with a warning. Modelled / Black-Scholes premiums are rejected. The ledger records underlying and derivative prices plus India F&O lots and charges.
+- **Sidebar.** Navigation now has 21 pages.
+
 ## What changed in 10.2.0
 
 Shipped from [#16](https://github.com/gauravrakhecha/historytester/pull/16). The 10.1.0 research terminal below is unchanged in charges, options premiums, the robustness panel, the OpenAlgo gateway, and order routing.
@@ -95,7 +101,7 @@ flowchart LR
 - Compiled strategies pass `validate_preset()` and `assert_safe_ast()` before `exec`. Custom formulas pass `assert_safe_formula()`.
 - India charges from `quantdesk/costs/india.py` are applied inside the backtest, not only on a report after the fact.
 
-## The 19 pages
+## The 21 pages
 
 The sidebar radio is the navigation. Labels below are the radio labels in `quantdesk/ui/components.py`. Broker pages stop with an authentication notice until Upstox or OpenAlgo is connected. The other pages run with no login.
 
@@ -110,12 +116,14 @@ The sidebar radio is the navigation. Labels below are the radio labels in `quant
 | Data Hub & OpenAlgo | `quantdesk/ui/pages/data_hub.py` | No (top-up needs a login) |
 | Data Management | `quantdesk/ui/pages/data_management.py` | No |
 | Data Lake | `quantdesk/ui/pages/data_lake.py` | No |
+| Research Lab | `quantdesk/ui/pages/research_lab.py` | No |
 | Settings | `quantdesk/ui/pages/settings.py` | No |
 | Strategy Builder | `quantdesk/ui/pages/strategy_builder.py` | No |
 | Pine Script Editor | `quantdesk/ui/pages/pine_editor.py` | No |
 | Strategy & Indicator Plotter | `quantdesk/ui/pages/plotter.py` | No |
 | Backtester | `quantdesk/ui/pages/backtester.py` | No |
 | Portfolio Backtester | `quantdesk/ui/pages/portfolio_backtester.py` | No |
+| Underlying F&O Backtester | `quantdesk/ui/pages/underlying_fo.py` | No |
 | Chart Backtester (Terminal) | `quantdesk/ui/pages/chart_terminal.py` | No |
 | Backtest Results | `quantdesk/ui/pages/results.py` | No |
 | Live Monitor & Deploy | `quantdesk/ui/pages/live_deploy.py` | No (orders need OpenAlgo) |
@@ -231,7 +239,7 @@ python -m pytest tests/ -q
 python tests/verify_app.py
 ```
 
-`python -m pytest tests/` on 2026-12-23, Python 3.12.3, package 10.3.0: **357 passed, 67 skipped, 0 failed**. The 10.2.0 run on 2026-12-21 was **336 passed, 67 skipped, 0 failed**. Every skip is `sample CSV not present; set QUANTDESK_TEST_CSV`. The default path in `tests/conftest.py` is a maintainer Windows file that is not in the git tree. `tests/verify_app.py` rendered all 19 pages with no login and completed the scripted **Run Backtest** click after a local sample dataset was logged. That button is drawn only after a dataset exists and a strategy has been compiled.
+`python -m pytest tests/` on 2026-12-23, Python 3.12.3, package 10.3.0 plus the unreleased research pages: **378 passed, 67 skipped, 0 failed**. The 10.3.0 run on the same day was **357 passed, 67 skipped, 0 failed**. Every skip is `sample CSV not present; set QUANTDESK_TEST_CSV`. The default path in `tests/conftest.py` is a maintainer Windows file that is not in the git tree. `tests/verify_app.py` rendered all 21 pages with no login and completed the scripted **Run Backtest** click after a local sample dataset was logged. That button is drawn only after a dataset exists and a strategy has been compiled.
 
 `tests/test_downloader.py` is part of the suite and passed in this environment. Ignore it only if asyncio socketpair is blocked (some locked-down Windows hosts).
 
@@ -248,7 +256,8 @@ quantdesk/costs/            India charges, reference tables, instrument rows, tr
 quantdesk/data/             loader, catalog, quality, holidays, option premiums, data lake
 quantdesk/brokers/          Upstox, OpenAlgo, and legacy Zerodha/Dhan fetchers
 quantdesk/strategy/         builder models, 32 indicator types, Pine engine, compiler, export
-quantdesk/backtest/         engine, optimizer, walk-forward, options premiums, robustness, portfolio
+quantdesk/research/         Market DNA, event forensics, pattern store, analogs, guardrails
+quantdesk/backtest/         engine, optimizer, walk-forward, options premiums, robustness, portfolio, underlying F&O
 quantdesk/execution/        OpenAlgoAdapter and analyzer paper report
 quantdesk/live/             risk guard and signal runner
 quantdesk/ui/pages/         one module per page, plus settings_rules.py

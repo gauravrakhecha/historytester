@@ -13,7 +13,7 @@ This document explains how **QuantDesk** is structured, how data and execution f
 ## Package Map
 
 ```
-app_main.py                          Thin Streamlit entry shell (auth sidebar, 19-page NAV, dispatch)
+app_main.py                          Thin Streamlit entry shell (auth sidebar, 21-page NAV, dispatch)
 pyproject.toml                       PEP 621 package metadata (v10.3.0), optional [openalgo], quantdesk-live CLI
 install.bat / run.bat                Windows uv virtual-environment setup & launcher
 quantdesk/
@@ -35,6 +35,7 @@ quantdesk/
     saver.py                         Dual Parquet/CSV writer with customizable output dirs
     catalog.py                       Coverage catalog, provisional-bar-safe incremental top-up, bulk ZIP export
     lake/                            ISIN-keyed DuckDB catalog + partitioned Parquet bars, aliases, actions, universes
+  research/                          Market DNA, event forensics, DuckDB pattern store, analog scan, guardrails
   costs/
     india.py                         Decimal India statutory fees (STT, stamp, exchange, SEBI, brokerage, GST)
     reference.py                     Dated lot, expiry weekday and strike step (OpenAlgo MIT seed)
@@ -71,6 +72,7 @@ quantdesk/
     portfolio.py                     Shared-capital multi-symbol portfolio backtester on lake universes
     portfolio_signals.py             Momentum/RSI/MA ranking plus Strategy Builder / Pine signal extraction
     portfolio_metrics.py             CAGR, Sharpe, Sortino, Calmar, turnover, monthly returns, attribution
+    underlying_fo.py                 Underlying-driven index F&O backtests on real option/futures candles
   ml/
     patterns.py                      XGBoost importance + OOS holdout/k-fold Wilson & BH-FDR rule mining
   viz/
@@ -89,9 +91,9 @@ quantdesk/
     openalgo_manager.py              OpenAlgo Web/Desktop reachability/latency detector & isolated sidecar helpers
     openalgo_blueprint.py            Headless backtest runner & optional lazy-imported Flask Blueprint
   ui/
-    components.py                    Auth sidebar (Upstox OAuth + OpenAlgo), instrument selector, 19-page NAV
+    components.py                    Auth sidebar (Upstox OAuth + OpenAlgo), instrument selector, 21-page NAV
     builder_helpers.py               Beginner presets, auto-naming, plain-English cards, quick preview runner
-    pages/*.py                       19 modular Streamlit render(ctx) pages
+    pages/*.py                       21 modular Streamlit render(ctx) pages
 tests/                               218 automated checks + headless 16-page AppTest & deep feature verifiers
 docs/archive/                        Historical v5-v8 roadmaps & refactor index kept for reference
 ```

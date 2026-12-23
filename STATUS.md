@@ -2,6 +2,8 @@
 
 **Package version:** **10.3.0** · Last git tag: `v9.0` · Handoff: [`RESUME_CONTEXT.md`](RESUME_CONTEXT.md) · Machine index: [`progress.json`](progress.json) · Guide: [`README.md`](README.md)
 
+Unreleased on this branch: Research Lab (Market DNA and Pattern Store) and Underlying-Driven F&O Backtester. The sidebar has 21 pages.
+
 Read [`docs/RELEASE_NOTES_v10_3.md`](docs/RELEASE_NOTES_v10_3.md) and [`docs/WALKTHROUGH.md`](docs/WALKTHROUGH.md). v10.2 notes stay in [`docs/RELEASE_NOTES_v10_2.md`](docs/RELEASE_NOTES_v10_2.md). v10.1 notes stay in [`docs/RELEASE_NOTES_v10_1.md`](docs/RELEASE_NOTES_v10_1.md). The sections below describe what shipped in the v9.0 tag.
 
 ---
