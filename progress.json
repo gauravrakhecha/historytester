@@ -1,8 +1,8 @@
 {
   "project": "QuantDesk — Modular Market Data, No-Code Research & OpenAlgo Execution Suite",
-  "as_of": "2026-12-23",
-  "current_version": "v10.3.0",
-  "one_line_status": "Package version 10.3.0. Unreleased Research Lab and Underlying-Driven F&O Backtester sit on the 10.3.0 lake. The sidebar has 21 pages. The v10.3.0 git tag is not created on this branch.",
+  "as_of": "2026-12-24",
+  "current_version": "v10.4.0",
+  "one_line_status": "Package version 10.4.0. Research Lab (Market DNA and Pattern Store) and Underlying-Driven F&O Backtester. The sidebar has 21 pages. The v10.4.0 git tag is not created on this branch.",
   "milestones": {
     "v7_1_trustworthy_core": "DONE — AST sandbox + preset validation, real India statutory charges, risk-% sizing, ATR/breakeven/scale-out/time stops, adaptive Kelly sizing.",
     "v8_0_to_v8_2": "DONE — Data integrity (ChunkDownloadError + NSE calendar quality gate), HTF causality + tax CSV export + root flat layout.",

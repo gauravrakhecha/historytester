@@ -142,7 +142,7 @@ def test_pyproject_toml_valid():
     import quantdesk
 
     assert proj["name"] == "quantdesk"
-    assert proj["version"] == quantdesk.__version__ == "10.3.0"
+    assert proj["version"] == quantdesk.__version__ == "10.4.0"
     assert proj["requires-python"] == ">=3.11"
     assert "openalgo" in proj["optional-dependencies"]
     assert any("flask" in dep.lower() for dep in proj["optional-dependencies"]["openalgo"])

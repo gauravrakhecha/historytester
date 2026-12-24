@@ -1,20 +1,30 @@
-# QuantDesk v10.3.0
+# QuantDesk v10.4.0
 
 QuantDesk is a local Python research terminal for Indian equities, indices, futures, and options. It downloads and stores market data, builds strategies without writing strategy code, backtests them with dated NSE and BSE charges, and can send the same strategy to [OpenAlgo](https://github.com/marketcalls/openalgo) for analyzer (paper) or live execution.
 
 QuantDesk owns research, data, backtesting, optimization, and the Streamlit UI. OpenAlgo owns broker login and order routing. QuantDesk does not import the OpenAlgo package. It talks to a local OpenAlgo server over HTTP `POST /api/v1`.
 
-**Start here:** [end-to-end walkthrough](docs/WALKTHROUGH.md) · [v10.3.0 release notes](docs/RELEASE_NOTES_v10_3.md) · [changelog](CHANGELOG.md)
+**Start here:** [end-to-end walkthrough](docs/WALKTHROUGH.md) · [v10.4.0 release notes](docs/RELEASE_NOTES_v10_4.md) · [changelog](CHANGELOG.md)
 
 ## Version on this branch
 
 | What | Value in this tree |
 |---|---|
-| Docs target | v10.3.0 (this README, the walkthrough, and the release notes) |
-| Last git tag | `v9.0` (this branch does not create the v10.3.0 tag) |
-| Installed package | **`10.3.0`** in [`pyproject.toml`](pyproject.toml) and [`quantdesk/__init__.py`](quantdesk/__init__.py) |
+| Docs target | v10.4.0 (this README, the walkthrough, and the release notes) |
+| Last git tag | `v9.0` (this branch does not create the v10.4.0 tag) |
+| Installed package | **`10.4.0`** in [`pyproject.toml`](pyproject.toml) and [`quantdesk/__init__.py`](quantdesk/__init__.py) |
 
-`tests/test_live_bridge.py` asserts `__version__ == "10.3.0"`. `install.bat`, `run.bat`, and `run_with_openalgo.bat` print v10.3.0. A git tag and a GitHub Release are still a separate step. v10.2 notes stay in [docs/RELEASE_NOTES_v10_2.md](docs/RELEASE_NOTES_v10_2.md). v10.1 notes stay in [docs/RELEASE_NOTES_v10_1.md](docs/RELEASE_NOTES_v10_1.md). v10 notes stay in [docs/RELEASE_NOTES_v10.md](docs/RELEASE_NOTES_v10.md).
+`tests/test_live_bridge.py` asserts `__version__ == "10.4.0"`. `install.bat`, `run.bat`, and `run_with_openalgo.bat` print v10.4.0. A git tag and a GitHub Release are still a separate step. v10.3 notes stay in [docs/RELEASE_NOTES_v10_3.md](docs/RELEASE_NOTES_v10_3.md). v10.2 notes stay in [docs/RELEASE_NOTES_v10_2.md](docs/RELEASE_NOTES_v10_2.md). v10.1 notes stay in [docs/RELEASE_NOTES_v10_1.md](docs/RELEASE_NOTES_v10_1.md). v10 notes stay in [docs/RELEASE_NOTES_v10.md](docs/RELEASE_NOTES_v10.md).
+
+## What changed in 10.4.0
+
+Shipped from [#18](https://github.com/gauravrakhecha/historytester/pull/18). The 10.3.0 research terminal below is unchanged in charges, options premiums, the robustness panel, the Pine Script engine, the OpenAlgo gateway, the data lake, the portfolio backtester, and order routing.
+
+- **Research Lab.** Market DNA profiler (Hurst, variance ratio, lag autocorrelation, volatility clustering, ATR compression, time-of-day edge, skew/kurtosis) with a cost-hurdle strategy recommender. Flash-trend, volatility-expansion, gap-and-go, and exhaustion detectors snapshot zero-lookahead pre-event vectors into DuckDB `pattern_runs` / `pattern_vectors` under gitignored `datalake/`. Analog search uses cosine or Euclidean similarity, with regime slices and stress tests. Promotion requires purged/embargoed walk-forward, Deflated Sharpe, and BH-FDR.
+- **Underlying-Driven F&O Backtester.** Entries, SL, target, and trailing SL are evaluated on the underlying index in points, percent, or ATR, with optional dual-mode derivative hard stop or time exit. Fills use real expired option candles or real futures candles aligned to underlying timestamps. Missing contracts are skipped with a warning. Modelled / Black-Scholes premiums are rejected. The ledger records underlying and derivative prices plus India F&O lots and charges.
+- **Sidebar.** Navigation now has 21 pages.
+
+Details: [docs/RELEASE_NOTES_v10_4.md](docs/RELEASE_NOTES_v10_4.md) and [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md).
 
 ## What changed in 10.3.0
 
@@ -25,12 +35,6 @@ Shipped from [#17](https://github.com/gauravrakhecha/historytester/pull/17). The
 - **Sidebar.** Navigation now has 19 pages.
 
 Details: [docs/RELEASE_NOTES_v10_3.md](docs/RELEASE_NOTES_v10_3.md) and [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md).
-
-## Unreleased on this branch
-
-- **Research Lab.** Market DNA profiler (Hurst, variance ratio, lag autocorrelation, volatility clustering, ATR compression, time-of-day edge, skew/kurtosis) with a cost-hurdle strategy recommender. Flash-trend, volatility-expansion, gap-and-go, and exhaustion detectors snapshot zero-lookahead pre-event vectors into DuckDB `pattern_runs` / `pattern_vectors` under gitignored `datalake/`. Analog search uses cosine or Euclidean similarity. Promotion requires purged/embargoed walk-forward, Deflated Sharpe, and BH-FDR.
-- **Underlying-Driven F&O Backtester.** Entries, SL, target, and trailing SL are evaluated on the underlying index. Fills use real option or futures candles only. Missing contracts are skipped with a warning. Modelled / Black-Scholes premiums are rejected. The ledger records underlying and derivative prices plus India F&O lots and charges.
-- **Sidebar.** Navigation now has 21 pages.
 
 ## What changed in 10.2.0
 
@@ -239,7 +243,7 @@ python -m pytest tests/ -q
 python tests/verify_app.py
 ```
 
-`python -m pytest tests/` on 2026-12-23, Python 3.12.3, package 10.3.0 plus the unreleased research pages: **378 passed, 67 skipped, 0 failed**. The 10.3.0 run on the same day was **357 passed, 67 skipped, 0 failed**. Every skip is `sample CSV not present; set QUANTDESK_TEST_CSV`. The default path in `tests/conftest.py` is a maintainer Windows file that is not in the git tree. `tests/verify_app.py` rendered all 21 pages with no login and completed the scripted **Run Backtest** click after a local sample dataset was logged. That button is drawn only after a dataset exists and a strategy has been compiled.
+`python -m pytest tests/` on 2026-12-24, Python 3.12.3, package 10.4.0: **378 passed, 67 skipped, 0 failed**. The 10.3.0 run on 2026-12-23 was **357 passed, 67 skipped, 0 failed**. Every skip is `sample CSV not present; set QUANTDESK_TEST_CSV`. The default path in `tests/conftest.py` is a maintainer Windows file that is not in the git tree. `tests/verify_app.py` rendered all 21 pages with no login and completed the scripted **Run Backtest** click after a local sample dataset was logged. That button is drawn only after a dataset exists and a strategy has been compiled.
 
 `tests/test_downloader.py` is part of the suite and passed in this environment. Ignore it only if asyncio socketpair is blocked (some locked-down Windows hosts).
 
@@ -249,7 +253,7 @@ Some chart tests set `NUMBA_CACHE_DIR` because a dependency may write a Numba ca
 
 ```
 app_main.py                 Streamlit shell
-pyproject.toml              package metadata 10.3.0, package data, optional [openalgo], quantdesk-live
+pyproject.toml              package metadata 10.4.0, package data, optional [openalgo], quantdesk-live
 quantdesk/config.py         paths and defaults
 quantdesk/core/             db, settings, logging, settings import/export
 quantdesk/costs/            India charges, reference tables, instrument rows, trading rules
@@ -287,11 +291,12 @@ Third-party notices:
 ## More documents
 
 - [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md) — page-by-page use
+- [docs/RELEASE_NOTES_v10_4.md](docs/RELEASE_NOTES_v10_4.md) — text for the v10.4.0 GitHub release
 - [docs/RELEASE_NOTES_v10_3.md](docs/RELEASE_NOTES_v10_3.md) — text for the v10.3.0 GitHub release
 - [docs/RELEASE_NOTES_v10_2.md](docs/RELEASE_NOTES_v10_2.md) — text for the v10.2.0 GitHub release
 - [docs/RELEASE_NOTES_v10_1.md](docs/RELEASE_NOTES_v10_1.md) — text for the v10.1.0 GitHub release
 - [docs/RELEASE_NOTES_v10.md](docs/RELEASE_NOTES_v10.md) — text for the v10.0.0 release
-- [CHANGELOG.md](CHANGELOG.md) — history from earlier tags through 10.3.0
+- [CHANGELOG.md](CHANGELOG.md) — history from earlier tags through 10.4.0
 - [docs/bse-charges-and-reference.md](docs/bse-charges-and-reference.md)
 - [docs/trading-rules-settings.md](docs/trading-rules-settings.md)
 - [docs/options-premium-backtests.md](docs/options-premium-backtests.md)
