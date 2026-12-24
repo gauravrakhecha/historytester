@@ -2,7 +2,7 @@
 setlocal
 cd /d "%~dp0"
 echo ===================================================
-echo   QuantDesk v10.3.0 + OpenAlgo Sidecar Launcher
+echo   QuantDesk v10.4.0 + OpenAlgo Sidecar Launcher
 echo ===================================================
 echo.
 

@@ -4,10 +4,11 @@ A page-by-page guide to the Streamlit app on `main`. Radio labels match `NAV` in
 
 This guide matches the code. It does not invent results. Where a number is a seed default, it is the default in `quantdesk/costs/trading_rules.py`, `quantdesk/costs/india.py`, or `quantdesk/config.py`.
 
-The installed package version is **10.3.0**. See [RELEASE_NOTES_v10_3.md](RELEASE_NOTES_v10_3.md). v10.2 notes stay in [RELEASE_NOTES_v10_2.md](RELEASE_NOTES_v10_2.md). v10.1 notes stay in [RELEASE_NOTES_v10_1.md](RELEASE_NOTES_v10_1.md). v10 notes stay in [RELEASE_NOTES_v10.md](RELEASE_NOTES_v10.md). This guide does not create a git tag.
+The installed package version is **10.4.0**. See [RELEASE_NOTES_v10_4.md](RELEASE_NOTES_v10_4.md). v10.3 notes stay in [RELEASE_NOTES_v10_3.md](RELEASE_NOTES_v10_3.md). v10.2 notes stay in [RELEASE_NOTES_v10_2.md](RELEASE_NOTES_v10_2.md). v10.1 notes stay in [RELEASE_NOTES_v10_1.md](RELEASE_NOTES_v10_1.md). v10 notes stay in [RELEASE_NOTES_v10.md](RELEASE_NOTES_v10.md). This guide does not create a git tag.
 
 Related notes:
 
+- [RELEASE_NOTES_v10_4.md](RELEASE_NOTES_v10_4.md)
 - [RELEASE_NOTES_v10_3.md](RELEASE_NOTES_v10_3.md)
 - [RELEASE_NOTES_v10_2.md](RELEASE_NOTES_v10_2.md)
 - [bse-charges-and-reference.md](bse-charges-and-reference.md)
@@ -25,7 +26,7 @@ pip install -r requirements.txt
 streamlit run app_main.py
 ```
 
-On Windows, `install.bat` then `run.bat` does the same with `uv` and prints a v10.3.0 banner.
+On Windows, `install.bat` then `run.bat` does the same with `uv` and prints a v10.4.0 banner.
 
 Open the URL Streamlit prints (port 8501 unless you change it). You should see a sidebar titled **Broker Setup** and a **Navigation** radio with 21 entries. No broker login is required for research pages.
 
@@ -49,7 +50,7 @@ python -m pytest tests/ -q
 python tests/verify_app.py
 ```
 
-On 2026-12-23, package 10.3.0, that pytest command reported 357 passed, 67 skipped, 0 failed (Python 3.12.3). The 10.2.0 run on 2026-12-21 was 336 passed, 67 skipped, 0 failed. The skips are data-backed tests. Point `QUANTDESK_TEST_CSV` at a RELIANCE-style OHLCV CSV if you want them to run. The fallback path in `tests/conftest.py` is not shipped in git.
+On 2026-12-24, package 10.4.0, that pytest command reported 378 passed, 67 skipped, 0 failed (Python 3.12.3). The 10.3.0 run on 2026-12-23 was 357 passed, 67 skipped, 0 failed. The skips are data-backed tests. Point `QUANTDESK_TEST_CSV` at a RELIANCE-style OHLCV CSV if you want them to run. The fallback path in `tests/conftest.py` is not shipped in git.
 
 `verify_app.py` renders every page, including **Data Lake**, **Research Lab**, **Portfolio Backtester**, **Underlying F&O Backtester**, and **Pine Script Editor**. With a logged dataset and a compiled strategy it also clicks **Run Backtest**. With an empty download log it cannot click that button, because the button is created only after a file is selected.
 
@@ -536,7 +537,7 @@ python -m quantdesk.live.signal_runner --preset strategies/my_strat.json --symbo
 
 ## Known limitations
 
-The package version is 10.3.0. A git tag and a GitHub Release are not created by this branch.
+The package version is 10.4.0. A git tag and a GitHub Release are not created by this branch.
 
 1. BSE exchange history before 1 Oct 2024 is an unverified OpenAlgo overlay. Confirmed BSE notice work in this repo for the statutory row is notice 20240927-37 (₹3,250 per crore from 2024-10-01, index futures nil). SENSEX 50 options and stock options at ₹500 per crore in that notice are not a separate segment.
 2. Expiry weekdays are not adjusted for trading holidays.

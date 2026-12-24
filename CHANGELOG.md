@@ -1,14 +1,16 @@
 # Changelog
 
-## [Unreleased]
+## [10.4.0] - 2026-12-24
 
-Research Lab (Market DNA + Flash-Trend Pattern Store) and Underlying-Driven Index F&O Backtester on top of 10.3.0. Package version stays **10.3.0**.
+Package version **10.4.0** (`pyproject.toml`, `quantdesk/__init__.py`, launcher banners). GitHub-release text: [docs/RELEASE_NOTES_v10_4.md](docs/RELEASE_NOTES_v10_4.md). How to use it: [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md). This changelog entry does not create the git tag.
 
-- **Research Lab.** DNA metrics, cost-hurdle strategy families, configurable event detection, zero-lookahead pre-event vectors, DuckDB `pattern_runs` / `pattern_vectors` under gitignored `datalake/`, cosine/Euclidean analog scan, regime/scenario slices, purged WFO, Deflated Sharpe, and BH-FDR.
-- **Underlying-Driven F&O Backtester.** Index signals and SL/TGT/trail on underlying points, percent, or ATR, with optional dual-mode derivative hard stop. Execution uses real option or futures candles only.
+Covers [#18](https://github.com/gauravrakhecha/historytester/pull/18) (Research Lab Market DNA / Pattern Store and Underlying-Driven Index F&O Backtester).
+
+- **Research Lab.** DNA metrics, cost-hurdle strategy families, configurable event detection, zero-lookahead pre-event vectors, DuckDB `pattern_runs` / `pattern_vectors` under gitignored `datalake/`, cosine/Euclidean analog scan, regime/scenario slices, stress tests, purged WFO, Deflated Sharpe, and BH-FDR.
+- **Underlying-Driven F&O Backtester.** Index signals and SL/TGT/trail on underlying points, percent, or ATR, with optional dual-mode derivative hard stop or time exit. Execution uses real expired option candles or real futures candles aligned to underlying timestamps. Missing contracts are skipped with a warning. Modelled / synthetic premiums are rejected. Full India F&O lots, charges, and a dual underlying/derivative ledger.
 - **Sidebar.** Navigation now has 21 pages.
 
-`python -m pytest tests/` on 2026-12-23 (Python 3.12.3): **378 passed, 67 skipped, 0 failed**. `python tests/verify_app.py` rendered all 21 pages and ran the scripted Backtester click.
+`python -m pytest tests/` on 2026-12-24 (Python 3.12.3): **378 passed, 67 skipped, 0 failed**. `python tests/verify_app.py` rendered all 21 pages and ran the scripted Backtester click.
 
 ## [10.3.0] - 2026-12-23
 

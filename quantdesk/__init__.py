@@ -18,4 +18,4 @@ Layout
 - ``ui``            : Streamlit components + one module per page
 """
 
-__version__ = "10.3.0"
+__version__ = "10.4.0"
