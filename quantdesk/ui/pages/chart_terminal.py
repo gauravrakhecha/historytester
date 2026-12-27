@@ -530,8 +530,14 @@ def render(ctx) -> None:
                 out_df = _extract_out_df(df, trades, strat_instance, indicators)
                 sm = metrics.extract_scalar_metrics(stats)
                 ch = india.charges_for_trades(trades, segment, preset=preset)
-                net_pnl = float(trades["PnL"].sum()) if (not trades.empty and "PnL" in trades.columns) else 0.0
-                net_return_pct = (net_pnl / init_cash * 100.0) if init_cash > 0 else 0.0
+                # Engine Return [%] is already net of in-sim India charges. Gross and net
+                # are both taken from that equity/trade basis so the two KPIs stay comparable.
+                net_return_pct = float(sm.get("return_pct") or 0.0)
+                total_charges = float(ch.get("total", 0.0) or 0.0)
+                if init_cash > 0:
+                    gross_return_pct = net_return_pct + (total_charges / init_cash * 100.0)
+                else:
+                    gross_return_pct = net_return_pct
 
                 st.session_state["chart_terminal_result"] = {
                     "symbol": str(selected_row.symbol),
@@ -549,6 +555,7 @@ def render(ctx) -> None:
                     "indicators": indicators,
                     "charges": ch,
                     "total_charges": float(ch.get("total", 0.0)),
+                    "gross_return_pct": round(gross_return_pct, 2),
                     "net_return_pct": round(net_return_pct, 2),
                 }
                 # Reset Trade Focus on fresh run
@@ -585,7 +592,7 @@ def render(ctx) -> None:
     sharpe_disp = f"{float(sharpe_raw):.2f}" if sharpe_raw is not None and not pd.isna(sharpe_raw) else "N/A"
 
     k1, k2, k3, k4, k5, k6, k7 = st.columns(7)
-    k1.metric("Return %", f"{sm['return_pct']:.2f}%")
+    k1.metric("Return %", f"{float(res.get('gross_return_pct', sm['return_pct'])):.2f}%")
     k2.metric("Max Drawdown %", f"{sm['max_drawdown_pct']:.2f}%")
     k3.metric("Sharpe Ratio", sharpe_disp)
     k4.metric("Win Rate %", f"{sm['win_rate_pct']:.1f}%")

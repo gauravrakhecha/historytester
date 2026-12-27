@@ -51,26 +51,199 @@ def _pick(frame: pd.DataFrame, names: tuple[str, ...]) -> Optional[str]:
     return None
 
 
+_DATE_TOKEN = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_TF_TOKEN = re.compile(
+    r"^(?:(\d+)\s*(?:minute|minutes|min|m)|day|daily|eod|1d|1h|60m|1hour|60minute)$",
+    re.IGNORECASE,
+)
+_INTRADAY_STEM = re.compile(
+    r"(?:^|[_\-])(\d+)\s*(minute|minutes|min|m)(?:[_\-.]|$)",
+    re.IGNORECASE,
+)
+_HOUR_STEM = re.compile(r"(?:^|[_\-])(?:1h|60m|1hour|60minute)(?:[_\-.]|$)", re.IGNORECASE)
+_DAILY_STEM = re.compile(r"(?:^|[_\-])(?:day|1d|daily|eod)(?:[_\-.]|$)", re.IGNORECASE)
+
+
+def canonical_timeframe(value, default: str = "1d") -> str:
+    """Map download-log / filename labels onto lake timeframes.
+
+    Canonical forms: ``1m``, ``3m``, ``5m``, ``10m``, ``15m``, ``30m``, ``1h``, ``1d``.
+    ``5Minute``, ``5 Min`` and ``5min`` all become ``5m``. ``60Minute`` becomes ``1h``.
+    """
+    text = str(value or "").strip().lower().replace(" ", "").replace("_", "").replace("-", "")
+    if not text:
+        return default
+    if text in {"day", "1d", "d", "daily", "eod"}:
+        return "1d"
+    if text in {"1h", "60m", "1hour", "60minute", "60min", "hour"}:
+        return "1h"
+    m = re.fullmatch(r"(\d+)(?:minute|minutes|min|m)?", text)
+    if m:
+        minutes = int(m.group(1))
+        if minutes == 60:
+            return "1h"
+        if minutes > 0:
+            return f"{minutes}m"
+    return default
+
+
 def infer_symbol_from_path(path: str | Path) -> str:
-    """Guess a ticker from a QuantDesk filename such as ``RELIANCE_Day_....parquet``."""
+    """Guess a ticker from a QuantDesk filename such as ``RELIANCE_Day_....parquet``.
+
+    Timeframe and date tokens are stripped from the right so symbols that contain
+    underscores (``FOO_BAR_5Min_...``) stay intact.
+    """
     stem = Path(path).stem
     parent = Path(path).parent.name
-    token = stem.split("_")[0] if stem else parent
-    if token.upper() in {"BARS", "DATA"} and parent:
+    parts = [p for p in stem.split("_") if p] if stem else []
+    while parts:
+        tail = parts[-1]
+        if _DATE_TOKEN.match(tail) or tail.lower() == "to" or _TF_TOKEN.match(tail):
+            parts.pop()
+            continue
+        break
+    token = "_".join(parts) if parts else parent
+    if str(token).upper() in {"BARS", "DATA"} and parent:
         token = parent
     return str(token).replace(" ", "_").upper()
 
 
 def infer_timeframe_from_path(path: str | Path, default: str = "1d") -> str:
-    text = str(path).lower()
-    if re.search(r"(^|[_/\\-])(day|1d|daily|eod)([_/\\.-]|$)", text):
-        return "1d"
-    m = re.search(r"(\d+)\s*(minute|min|m)\b", text)
+    """Read the timeframe from the filename stem. Intraday tokens win over daily."""
+    stem = Path(path).stem
+    text = stem if stem else str(path)
+    m = _INTRADAY_STEM.search(text)
     if m:
-        return f"{int(m.group(1))}m"
-    if "1hour" in text or "60minute" in text:
+        return canonical_timeframe(f"{int(m.group(1))}m", default=default)
+    if _HOUR_STEM.search(text):
         return "1h"
-    return default
+    if _DAILY_STEM.search(text):
+        return "1d"
+    # Fall back to the full path only after the stem had no timeframe token.
+    lowered = str(path)
+    m = _INTRADAY_STEM.search(lowered)
+    if m:
+        return canonical_timeframe(f"{int(m.group(1))}m", default=default)
+    if _HOUR_STEM.search(lowered):
+        return "1h"
+    if _DAILY_STEM.search(lowered):
+        return "1d"
+    return canonical_timeframe(default, default="1d")
+
+
+def lookup_master_isin(symbol: str, exchange: str = "NSE") -> Optional[str]:
+    """Resolve a ticker to an ISIN from the on-disk master cache. No network."""
+    sym = str(symbol or "").strip().upper().replace(" ", "_")
+    if not sym:
+        return None
+    exch = str(exchange or "NSE").strip().upper() or "NSE"
+    try:
+        from quantdesk.data.master_list import _disk_load
+    except Exception:  # noqa: BLE001
+        return None
+    frames = []
+    for broker in ("Upstox", "OpenAlgo"):
+        try:
+            cached = _disk_load(broker)
+        except Exception:  # noqa: BLE001
+            cached = None
+        if cached is not None and not cached.empty:
+            frames.append(cached)
+            break
+    if not frames:
+        return None
+    df = frames[0]
+    if "tradingsymbol" not in df.columns or "instrument_key" not in df.columns:
+        return None
+    names = df["tradingsymbol"].astype(str).str.strip().str.upper().str.replace(" ", "_")
+    hits = df[names == sym]
+    if hits.empty:
+        return None
+    if "segment" in hits.columns:
+        seg = hits["segment"].fillna("").astype(str).str.upper()
+        preferred = hits[seg.str.startswith(exch)]
+        if not preferred.empty:
+            hits = preferred
+    for key in hits["instrument_key"].astype(str):
+        if "|" not in key:
+            continue
+        maybe = key.split("|", 1)[1].strip()
+        if is_valid_isin(maybe):
+            return normalize_isin(maybe)
+    if "isin" in hits.columns:
+        for raw in hits["isin"].tolist():
+            if is_valid_isin(raw):
+                return normalize_isin(raw)
+    return None
+
+
+def resolve_ingest_isin(
+    symbol: str,
+    *,
+    exchange: str = "NSE",
+    isin: Optional[str] = None,
+    isin_map: Optional[dict] = None,
+    store=None,
+) -> Optional[str]:
+    """Pick a real ISIN from the caller, map, lake aliases, or master contract."""
+    if isin and (is_valid_isin(isin) or str(isin).upper().startswith("LOCAL:")):
+        token = normalize_isin(isin) if is_valid_isin(isin) else str(isin).strip()
+        if is_valid_isin(token):
+            return token
+        if str(isin).upper().startswith("LOCAL:"):
+            # Keep looking for a real ISIN before accepting a placeholder.
+            pass
+        elif token:
+            return token
+    mapped = None
+    if isin_map:
+        mapped = isin_map.get(str(symbol).upper()) or isin_map.get(str(symbol).upper().replace(" ", "_"))
+        if mapped and is_valid_isin(mapped):
+            return normalize_isin(mapped)
+    if store is not None:
+        found = _alias_isin(store, symbol, exchange)
+        if found:
+            return found
+    master = lookup_master_isin(symbol, exchange)
+    if master:
+        return master
+    if mapped:
+        return str(mapped)
+    if isin:
+        return str(isin)
+    return None
+
+
+def _alias_isin(store, symbol: str, exchange: str) -> Optional[str]:
+    sym = str(symbol or "").strip().upper()
+    exch = str(exchange or "NSE").strip().upper() or "NSE"
+    if not sym:
+        return None
+    try:
+        with store.connect() as con:
+            row = con.execute(
+                """
+                SELECT isin FROM symbol_aliases
+                WHERE symbol = ? AND exchange = ?
+                ORDER BY valid_from DESC
+                LIMIT 1
+                """,
+                [sym, exch],
+            ).fetchone()
+            if row and row[0]:
+                return str(row[0])
+            row = con.execute(
+                """
+                SELECT isin FROM symbol_aliases
+                WHERE symbol = ?
+                ORDER BY valid_from DESC
+                LIMIT 1
+                """,
+                [sym],
+            ).fetchone()
+            return str(row[0]) if row and row[0] else None
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def normalize_ohlcv_frame(
@@ -132,7 +305,7 @@ def normalize_ohlcv_frame(
             )
         )
     out["isin"] = keys
-    out["timeframe"] = str(timeframe or "1d").lower()
+    out["timeframe"] = canonical_timeframe(timeframe or "1d")
     out["symbol"] = out["symbol"].astype(str).str.strip()
     return _coerce_bars(out)
 
@@ -230,8 +403,70 @@ class LakeIngestor:
             partitions += 1
             log.debug("Upserted %s rows into %s/%s/%s (partition %s -> %s)",
                       len(incoming), exchange, timeframe, year, before, len(merged))
+        self._register_instruments(frame)
         self._log(source, path, int(len(frame)), upserted, started, "ok", f"{partitions} partitions")
         return {"rows_in": int(len(frame)), "rows_upserted": upserted, "partitions": partitions}
+
+    def _register_instruments(self, bars: pd.DataFrame) -> None:
+        """Ensure every ingested ISIN/symbol pair exists in the catalog."""
+        if bars is None or bars.empty:
+            return
+        needed = [c for c in ("isin", "symbol", "exchange") if c in bars.columns]
+        if "isin" not in needed:
+            return
+        rows = bars[needed].drop_duplicates()
+        try:
+            with self.store.connect() as con:
+                for rec in rows.itertuples(index=False):
+                    isin = str(getattr(rec, "isin", "") or "").strip()
+                    if not isin:
+                        continue
+                    symbol = str(getattr(rec, "symbol", "") or "").strip().upper()
+                    exchange = str(getattr(rec, "exchange", "") or "NSE").strip().upper() or "NSE"
+                    exists = con.execute("SELECT 1 FROM instruments WHERE isin = ?", [isin]).fetchone()
+                    if not exists:
+                        con.execute(
+                            """
+                            INSERT INTO instruments (isin, name, sector, industry, listing_date, delisting_date, primary_exchange)
+                            VALUES (?, ?, '', '', NULL, NULL, ?)
+                            """,
+                            [isin, symbol or isin, exchange],
+                        )
+                    if symbol:
+                        alias = con.execute(
+                            """
+                            SELECT 1 FROM symbol_aliases
+                            WHERE isin = ? AND exchange = ? AND symbol = ?
+                            LIMIT 1
+                            """,
+                            [isin, exchange, symbol],
+                        ).fetchone()
+                        if not alias:
+                            con.execute(
+                                """
+                                INSERT INTO symbol_aliases (isin, exchange, symbol, valid_from, valid_to, reason)
+                                VALUES (?, ?, ?, DATE '1990-01-01', NULL, 'ingest')
+                                """,
+                                [isin, exchange, symbol],
+                            )
+                            listing = con.execute(
+                                """
+                                SELECT 1 FROM listings
+                                WHERE isin = ? AND exchange = ? AND symbol = ?
+                                LIMIT 1
+                                """,
+                                [isin, exchange, symbol],
+                            ).fetchone()
+                            if not listing:
+                                con.execute(
+                                    """
+                                    INSERT INTO listings (isin, exchange, symbol, listed_from, listed_to)
+                                    VALUES (?, ?, ?, DATE '1990-01-01', NULL)
+                                    """,
+                                    [isin, exchange, symbol],
+                                )
+        except Exception as exc:  # noqa: BLE001
+            log.debug("instrument registration skipped: %s", exc)
 
     def ingest_frame(self, df: pd.DataFrame, **kwargs) -> dict:
         bars = normalize_ohlcv_frame(df, **kwargs)
@@ -245,6 +480,7 @@ class LakeIngestor:
         isin: Optional[str] = None,
         exchange: str = "NSE",
         timeframe: Optional[str] = None,
+        isin_map: Optional[dict] = None,
     ) -> dict:
         p = Path(path)
         raw = read_source_file(p)
@@ -258,12 +494,21 @@ class LakeIngestor:
         if is_bhav:
             bars = parse_bhavcopy(raw, exchange=exchange if exchange else None)
         else:
+            resolved_symbol = symbol or infer_symbol_from_path(p)
+            resolved_isin = resolve_ingest_isin(
+                resolved_symbol,
+                exchange=exchange,
+                isin=isin,
+                isin_map=isin_map,
+                store=self.store,
+            )
+            tf = canonical_timeframe(timeframe, default="") if timeframe else infer_timeframe_from_path(p)
             bars = normalize_ohlcv_frame(
                 raw,
-                symbol=symbol or infer_symbol_from_path(p),
-                isin=isin,
+                symbol=resolved_symbol,
+                isin=resolved_isin,
                 exchange=exchange,
-                timeframe=timeframe or infer_timeframe_from_path(p),
+                timeframe=tf or infer_timeframe_from_path(p),
             )
         result = self.upsert_bars(bars, source="file", path=str(p))
         result["path"] = str(p)
@@ -299,7 +544,9 @@ class LakeIngestor:
         for path in files:
             try:
                 symbol = infer_symbol_from_path(path)
-                isin = isin_map.get(symbol)
+                isin = resolve_ingest_isin(
+                    symbol, exchange=exchange, isin=isin_map.get(symbol), isin_map=isin_map, store=self.store
+                )
                 raw_cols = set()
                 try:
                     sample = read_source_file(path)
@@ -313,7 +560,12 @@ class LakeIngestor:
                     res = self.ingest_bhavcopy(path, exchange=exchange)
                 else:
                     res = self.ingest_file(
-                        path, symbol=symbol, isin=isin, exchange=exchange, timeframe=timeframe
+                        path,
+                        symbol=symbol,
+                        isin=isin,
+                        exchange=exchange,
+                        timeframe=timeframe,
+                        isin_map=isin_map,
                     )
                 totals["files"] += 1
                 totals["rows_in"] += int(res.get("rows_in") or 0)
@@ -338,10 +590,9 @@ class LakeIngestor:
                     if is_valid_isin(maybe) or normalize_isin(maybe).startswith("INE"):
                         isin = maybe
                 tf = row.get("interval")
-                timeframe = None
-                if tf:
-                    t = str(tf).strip().lower().replace(" ", "")
-                    timeframe = "1d" if t in {"day", "1d", "daily"} else t
+                timeframe = canonical_timeframe(tf) if tf else None
+                if not isin:
+                    isin = resolve_ingest_isin(symbol, exchange=exchange, store=self.store)
                 res = self.ingest_file(
                     path, symbol=symbol, isin=isin, exchange=exchange, timeframe=timeframe
                 )

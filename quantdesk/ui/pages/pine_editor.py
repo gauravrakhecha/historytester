@@ -67,6 +67,9 @@ def render(ctx) -> None:
         "and add it to the Strategy Builder. Scripts stay in the gitignored `pine_scripts/` folder."
     )
     _ensure_state()
+    flash = st.session_state.pop("pine_save_flash", None)
+    if flash:
+        st.success(flash)
 
     left, right = st.columns([1.4, 1])
     with left:
@@ -114,7 +117,9 @@ def render(ctx) -> None:
         if s1.button("💾 Save script locally", type="primary", width="stretch"):
             try:
                 saved_name = save_script(name, script)
-                st.success(f"Saved `{saved_name}` under pine_scripts/ (gitignored).")
+                st.session_state["pine_save_flash"] = f"Saved `{saved_name}` under pine_scripts/ (gitignored)."
+                st.session_state["pine_saved_pick"] = saved_name
+                st.rerun()
             except Exception as e:  # noqa: BLE001
                 st.error(f"Could not save: {e}")
         if s2.button("➕ Add to Strategy Builder", width="stretch"):

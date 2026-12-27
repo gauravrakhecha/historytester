@@ -115,6 +115,9 @@ def _rules_frame(rows: list[dict]) -> pd.DataFrame:
 
 def render_instrument_rules() -> None:
     st.divider()
+    flash = st.session_state.pop("qd_instr_flash", None)
+    if flash:
+        st.success(flash)
     st.subheader("Instrument reference")
     st.caption(instruments.ATTRIBUTION)
     st.caption(
@@ -223,7 +226,7 @@ def render_instrument_rules() -> None:
             st.error("Import failed:\n" + "\n".join(f"- {e}" for e in errors[:30]))
         else:
             st.session_state["qd_instr_cfg"] = data
-            st.success("Instrument CSV saved.")
+            st.session_state["qd_instr_flash"] = "Instrument CSV saved."
             st.rerun()
 
 
@@ -235,6 +238,12 @@ def render_backtest_restore() -> None:
 
 def render_exchange() -> None:
     st.divider()
+    flash = st.session_state.pop("qd_settings_flash", None)
+    if flash:
+        st.success(flash)
+    notes = st.session_state.pop("qd_settings_notes", None)
+    if notes:
+        st.info(notes)
     st.subheader("Import / export all settings")
     st.caption(
         "JSON covers backtest defaults, charges, instrument rows and trading rules. "
@@ -256,7 +265,7 @@ def render_exchange() -> None:
             st.session_state.pop("qd_charge_cfg", None)
             st.session_state.pop("qd_instr_cfg", None)
             st.session_state.pop("qd_rules_cfg", None)
+            st.session_state["qd_settings_flash"] = "Settings imported."
             if notes:
-                st.info("\n".join(notes))
-            st.success("Settings imported.")
+                st.session_state["qd_settings_notes"] = "\n".join(notes)
             st.rerun()

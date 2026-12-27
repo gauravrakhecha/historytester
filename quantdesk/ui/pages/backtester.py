@@ -621,6 +621,16 @@ def _build_optimizable():
     return optimizable
 
 
+def _json_default(obj):
+    """JSON fallback for NumPy scalars produced by grid / Optuna search."""
+    if hasattr(obj, "item"):
+        try:
+            return obj.item()
+        except Exception:  # noqa: BLE001
+            pass
+    return str(obj)
+
+
 def _jsonable_metrics(metrics: dict) -> dict:
     out = {}
     for key, value in metrics.items():
@@ -761,6 +771,26 @@ def _run_options_ui(selected_file, selected_row, code: str, options_cfg: dict, p
                 entry_on_next_bar=False,
                 **shared,
             )
+    st.session_state["bt_options_result"] = {
+        "file": selected_file,
+        "selected_row": selected_row,
+        "options_cfg": options_cfg,
+        "preset": preset,
+        "init_cash": init_cash,
+        "result": result,
+        "grid": grid,
+        "saved": False,
+    }
+
+
+def _render_options_result(payload: dict) -> None:
+    result = payload["result"]
+    grid = payload.get("grid")
+    options_cfg = payload["options_cfg"]
+    preset = payload["preset"]
+    init_cash = payload["init_cash"]
+    selected_row = payload["selected_row"]
+    symbol = options_cfg["symbol"]
     st.subheader("Options premium result")
     st.caption(
         f"Charges segment **{charges_segment(symbol)}** · preset **{preset}** · "
@@ -800,6 +830,9 @@ def _run_options_ui(selected_file, selected_row, code: str, options_cfg: dict, p
     )
     if result.equity is not None and not result.equity.empty:
         st.line_chart(result.equity.set_index("time")[["equity"]])
+    if payload.get("saved"):
+        st.success("Options backtest saved to the database.")
+        return
     try:
         db.insert_backtest({
             "strategy_name": (st.session_state.get("strategy_label") or "Options") + " (options)",
@@ -827,7 +860,220 @@ def _run_options_ui(selected_file, selected_row, code: str, options_cfg: dict, p
             "trades_json": _options_trades_to_json(result.trades),
             "equity_curve_json": _options_equity_to_json(result.equity),
         })
+        payload["saved"] = True
+        st.session_state["bt_options_result"] = payload
         st.success("Options backtest saved to the database.")
+    except Exception as exc:  # noqa: BLE001
+        st.caption(f"The result is above. Saving it failed: {exc}")
+
+
+def _render_single_result(payload: dict) -> None:
+    """Render the latest single-instrument backtest from session state."""
+    df = payload["df"]
+    stats = payload["stats"]
+    info = payload["info"]
+    qreport = payload["qreport"]
+    init_cash = payload["init_cash"]
+    segment = payload["segment"]
+    preset = payload["preset"]
+    chart_engine = payload["chart_engine"]
+    selected_row = payload["selected_row"]
+    code = payload["code"]
+
+    _render_isoos(info)
+    _render_validation(stats, info)
+    _render_robustness(info)
+
+    st.subheader("Performance Metrics")
+    stats["Return (Ann.) [%]"] = metrics.annualized_return(stats)
+    _apply_robustness_export(stats, info)
+    strat_instance = stats["_strategy"]
+    clean_stats = metrics.clean_stats_series(stats, init_cash, strat_instance)
+    sm = metrics.extract_scalar_metrics(stats)
+
+    st.markdown("##### Key Metrics")
+    m1, m2, m3, m4 = st.columns(4)
+    m1.metric("Initial Capital", f"₹{init_cash:,.2f}")
+    m2.metric("Return (Ann.)", f"{round(stats.get('Return (Ann.) [%]', 0), 2)}%")
+    m3.metric("Max Drawdown", f"{round(stats.get('Max. Drawdown [%]', 0), 2)}%")
+    win_rate = stats.get("Win Rate [%]", 0)
+    m4.metric("Win Rate", "N/A" if pd.isna(win_rate) else f"{round(float(win_rate), 2)}%")
+    m5, m6, m7, m8 = st.columns(4)
+    m5.metric("Total Trades", int(stats.get("# Trades", 0)))
+    sharpe = stats.get("Sharpe Ratio", 0)
+    m6.metric("Sharpe Ratio", round(sharpe, 2) if not pd.isna(sharpe) else "N/A")
+    m7.metric("Sortino", sm["sortino"])
+    m8.metric("Calmar", sm["calmar"])
+    b1, b2, b3, b4 = st.columns(4)
+    b1.metric("Profit Factor", sm["profit_factor"], help=">1 means winners outweigh losers")
+    b2.metric("Expectancy [%]", sm["expectancy_pct"], help="Avg % return per trade")
+    b3.metric("SQN", sm["sqn"], help="System Quality Number (>2.5 good, >3 excellent)")
+    b4.metric("Buy & Hold [%]", sm["buy_hold_return_pct"], help="Benchmark: holding the asset")
+    if int(stats.get("# Trades", 0)) < 30:
+        st.caption("⚠️ Fewer than 30 trades — metrics are small-sample and noisy; treat with caution.")
+    st.divider()
+
+    st.dataframe(pd.DataFrame(clean_stats.astype(str), columns=["Value"]), width="stretch")
+
+    st.subheader("Year-wise Performance")
+    try:
+        yearly_df = metrics.yearly_performance(stats["_equity_curve"])
+        if not yearly_df.empty:
+            st.dataframe(yearly_df, width="stretch")
+    except Exception:
+        st.warning("Could not compute year-wise performance.")
+
+    st.subheader("Detailed Trade Log (with Indicator Snapshots)")
+    trades = stats["_trades"].copy()
+    if not trades.empty:
+        variables = selectable_columns(st.session_state.get("indicators", []))
+        trades = metrics.enrich_trades(trades, strat_instance, variables)
+        trades = metrics.enrich_trade_analytics(trades, strat_instance)
+        k = metrics.trade_kelly(trades)
+        ka, kb, kc, kd = st.columns(4)
+        ka.metric("Win rate", f"{k['win_rate']:.1f}%")
+        kb.metric("Payoff (avg win / avg loss)", f"{k['payoff_ratio']:.2f}")
+        kc.metric("Expectancy / trade", f"{k['expectancy_pct']:.3f}%")
+        kd.metric("Half-Kelly size", f"{k['half_kelly'] * 100:.1f}%",
+                  help="Fraction of capital Kelly would risk per trade from THIS run's "
+                       "win-rate × payoff. Half-Kelly is the conservative default; a "
+                       "non-positive edge sizes at zero.")
+        for col in trades.select_dtypes(include=["float"]).columns:
+            trades[col] = trades[col].round(3)
+        st.dataframe(trades, width="stretch")
+        st.caption("MAE_pct / MFE_pct = worst / best unrealised move during each trade; "
+                   "R_multiple = return ÷ worst adverse excursion.")
+        dl1, dl2 = st.columns(2)
+        dl1.download_button(
+            label="📥 Trade Log (CSV)",
+            data=trades.to_csv(index=False).encode("utf-8"),
+            file_name="enriched_trade_log.csv",
+            mime="text/csv",
+            width="stretch",
+            key="bt_dl_trades",
+        )
+        try:
+            tax_df = metrics.tax_breakdown(trades, segment)
+            dl2.download_button(
+                label="🧾 India Tax Format (CSV)",
+                data=tax_df.to_csv(index=False).encode("utf-8"),
+                file_name="india_tax_breakdown.csv",
+                mime="text/csv",
+                width="stretch",
+                key="bt_dl_tax",
+                help="Per-trade STT / stamp / exchange / SEBI / brokerage / GST with "
+                     "gross vs net P&L — for your tax records.",
+            )
+        except Exception as _e:  # pragma: no cover - export must never crash the page
+            dl2.caption(f"Tax export unavailable: {_e}")
+    else:
+        st.info("No trades executed.")
+
+    try:
+        out_df = df.copy()
+        out_df["Buy_Signal"] = 0
+        out_df["Sell_Signal"] = 0
+        if not trades.empty:
+            for _, t in trades.iterrows():
+                if t["EntryBar"] < len(out_df):
+                    out_df.iloc[t["EntryBar"], out_df.columns.get_loc("Buy_Signal")] = 1
+                if t["ExitBar"] < len(out_df):
+                    out_df.iloc[t["ExitBar"], out_df.columns.get_loc("Sell_Signal")] = 1
+        indicators = st.session_state.get("indicators", [])
+        for var_name in [c for c in selectable_columns(indicators) if c not in OHLCV]:
+            attr = safe_name(var_name)
+            if hasattr(strat_instance, attr):
+                arr = getattr(strat_instance, attr)
+                if hasattr(arr, "__len__") and len(arr) == len(out_df):
+                    out_df[var_name] = list(arr)
+        if chart_engine == "Plotly":
+            st.subheader("Interactive Strategy Chart (Plotly)")
+            st.plotly_chart(
+                render_plotly_backtest(out_df, trades, indicators),
+                width="stretch",
+            )
+        else:
+            st.subheader("Interactive Strategy Chart (OpenAlgo)")
+            chart_height = _openalgo_chart_height(indicators)
+            html = render_openalgo_backtest(out_df, trades, indicators, height=chart_height)
+            components.html(html, height=chart_height, scrolling=False)
+    except Exception as plot_e:
+        st.warning(f"Could not generate interactive chart: {plot_e}")
+
+    charges = _render_charges_panel(stats, trades, segment, init_cash, preset)
+    _render_quantstats(stats)
+    _render_monte_carlo(trades, init_cash)
+
+    if payload.get("saved"):
+        st.success("Backtest saved to database (with charges, quality, repro hashes & equity curve).")
+        return
+
+    strat_label = st.session_state.get("strategy_label", "Custom")
+    config_dict = {
+        "indicators": st.session_state.get("indicators", []),
+        "buy_rules": st.session_state.get("buy_rules", []),
+        "sell_rules": st.session_state.get("sell_rules", []),
+        "no_trade_rules": st.session_state.get("no_trade_rules", []),
+        "range_zones": st.session_state.get("range_zones", []),
+        "risk_management": {
+            "mode": st.session_state.get("rm_mode", "None (Use Sell Rules Only)"),
+            "sl_pct": st.session_state.get("sl_pct", 2.0),
+            "tp_pct": st.session_state.get("tp_pct", 5.0),
+            "trail_pct": st.session_state.get("trail_pct", 2.0),
+            "strat_dir": st.session_state.get("strat_dir", "Long Only"),
+            "risk_pct": st.session_state.get("risk_pct", 1.0),
+            "max_dd_halt_pct": st.session_state.get("max_dd_halt_pct", 0.0),
+            "atr_period": st.session_state.get("atr_period", 14),
+            "atr_stop_mult": st.session_state.get("atr_stop_mult", 2.0),
+            "max_bars_in_trade": st.session_state.get("max_bars_in_trade", 0),
+            "breakeven_trigger_pct": st.session_state.get("breakeven_trigger_pct", 0.0),
+            "partial_exit_pct": st.session_state.get("partial_exit_pct", 0.0),
+            "partial_trigger_pct": st.session_state.get("partial_trigger_pct", 0.0),
+            "htf_bias": st.session_state.get("htf_bias", False),
+            "htf_minutes": st.session_state.get("htf_minutes", 60),
+            "htf_ema_period": st.session_state.get("htf_ema_period", 50),
+            "intraday_square_off": st.session_state.get("intraday_square_off", False),
+        },
+        "pos_size_type": st.session_state.get("pos_size_type", "Fixed Value per Trade (₹) (Default)"),
+        "fixed_pos_value": st.session_state.get("fixed_pos_value", 50000.0),
+        "lot_size": st.session_state.get("lot_size", 1),
+    }
+    try:
+        eqd = metrics.equity_curve_daily(stats)
+        equity_json = json.dumps([[str(d.date()), round(float(v), 2)] for d, v in eqd.items()])
+    except Exception:
+        equity_json = "[]"
+    try:
+        db.insert_backtest({
+        "strategy_name": strat_label,
+        "symbol": selected_row.symbol, "timeframe": selected_row.interval,
+        "start_date": str(selected_row.start_date), "end_date": str(selected_row.end_date),
+        "parameters": json.dumps(
+            info.get("best_params", {}) if info else {},
+            default=_json_default,
+        ),
+        "return_pct": db.gross_return_before_charges(
+            sm["return_pct"], charges.get("total"), init_cash
+        ) if charges else sm["return_pct"],
+        "max_drawdown_pct": sm["max_drawdown_pct"],
+        "win_rate_pct": sm["win_rate_pct"], "num_trades": sm["num_trades"],
+        "sharpe_ratio": sm["sharpe"],
+        "plot_file": "plotly_native" if chart_engine == "Plotly" else "openalgo_interactive",
+        "full_stats": clean_stats.to_json(),
+        "strategy_config": json.dumps(config_dict, default=_json_default),
+        "profit_factor": sm["profit_factor"], "expectancy_pct": sm["expectancy_pct"],
+        "sqn": sm["sqn"], "buy_hold_return_pct": sm["buy_hold_return_pct"],
+        "quality_score": qreport.get("quality_score"), "segment": segment,
+        "net_return_pct": charges.get("net_return_pct"), "total_charges": charges.get("total"),
+        "dataset_hash": repro.hash_dataframe(df),
+        "config_hash": repro.hash_config(config_dict),
+        "strategy_hash": repro.hash_text(code), "code_hash": repro.code_version(),
+        "equity_curve_json": equity_json,
+        "trades_json": db.trades_to_json(trades),
+        })
+        payload["saved"] = True
+        st.session_state["bt_single_result"] = payload
+        st.success("Backtest saved to database (with charges, quality, repro hashes & equity curve).")
     except Exception as exc:  # noqa: BLE001
         st.caption(f"The result is above. Saving it failed: {exc}")
 
@@ -968,201 +1214,31 @@ def _render_single(ctx, history):
                         optimize_mode=optimize_mode, opt_kwargs=opt_kwargs_dynamic,
                         maximize=maximize_key, n_trials=int(n_trials), progress_cb=_cb if optimize_mode else None,
                     )
-                    _render_isoos(info)  # #1 IS/OOS comparison for optimized runs
-                    _render_validation(stats, info)  # #C PSR/DSR + parameter stability
-                    _render_robustness(info)  # PBO, grid DSR, ex-top trades, slippage, per-point IS/OOS, plateau
-
-                    st.subheader("Performance Metrics")
-                    stats["Return (Ann.) [%]"] = metrics.annualized_return(stats)
-                    _apply_robustness_export(stats, info)
-                    strat_instance = stats["_strategy"]
-                    clean_stats = metrics.clean_stats_series(stats, init_cash, strat_instance)
-                    sm = metrics.extract_scalar_metrics(stats)  # #5 incl. buried metrics
-
-                    st.markdown("##### Key Metrics")
-                    m1, m2, m3, m4 = st.columns(4)
-                    m1.metric("Initial Capital", f"₹{init_cash:,.2f}")
-                    m2.metric("Return (Ann.)", f"{round(stats.get('Return (Ann.) [%]', 0), 2)}%")
-                    m3.metric("Max Drawdown", f"{round(stats.get('Max. Drawdown [%]', 0), 2)}%")
-                    m4.metric("Win Rate", f"{round(stats.get('Win Rate [%]', 0), 2)}%")
-                    m5, m6, m7, m8 = st.columns(4)
-                    m5.metric("Total Trades", int(stats.get("# Trades", 0)))
-                    sharpe = stats.get("Sharpe Ratio", 0)
-                    m6.metric("Sharpe Ratio", round(sharpe, 2) if not pd.isna(sharpe) else "N/A")
-                    m7.metric("Sortino", sm["sortino"])
-                    m8.metric("Calmar", sm["calmar"])
-                    # #5 previously-buried metrics, now surfaced
-                    b1, b2, b3, b4 = st.columns(4)
-                    b1.metric("Profit Factor", sm["profit_factor"], help=">1 means winners outweigh losers")
-                    b2.metric("Expectancy [%]", sm["expectancy_pct"], help="Avg % return per trade")
-                    b3.metric("SQN", sm["sqn"], help="System Quality Number (>2.5 good, >3 excellent)")
-                    b4.metric("Buy & Hold [%]", sm["buy_hold_return_pct"], help="Benchmark: holding the asset")
-                    if int(stats.get("# Trades", 0)) < 30:
-                        st.caption("⚠️ Fewer than 30 trades — metrics are small-sample and noisy; treat with caution.")
-                    st.divider()
-
-                    # Cast to str for display: the stats Series mixes floats with Timedelta
-                    # (Duration, Max Drawdown Duration) which Arrow can't serialise directly.
-                    st.dataframe(pd.DataFrame(clean_stats.astype(str), columns=["Value"]), width="stretch")
-
-                    st.subheader("Year-wise Performance")
-                    try:
-                        yearly_df = metrics.yearly_performance(stats["_equity_curve"])
-                        if not yearly_df.empty:
-                            st.dataframe(yearly_df, width="stretch")
-                    except Exception:
-                        st.warning("Could not compute year-wise performance.")
-
-                    st.subheader("Detailed Trade Log (with Indicator Snapshots)")
-                    trades = stats["_trades"].copy()
-                    if not trades.empty:
-                        variables = selectable_columns(st.session_state.get("indicators", []))
-                        trades = metrics.enrich_trades(trades, strat_instance, variables)
-                        trades = metrics.enrich_trade_analytics(trades, strat_instance)  # MAE/MFE/R
-                        # trade-level analytics summary (Kelly + expectancy from this run's trades)
-                        k = metrics.trade_kelly(trades)
-                        ka, kb, kc, kd = st.columns(4)
-                        ka.metric("Win rate", f"{k['win_rate']:.1f}%")
-                        kb.metric("Payoff (avg win / avg loss)", f"{k['payoff_ratio']:.2f}")
-                        kc.metric("Expectancy / trade", f"{k['expectancy_pct']:.3f}%")
-                        kd.metric("Half-Kelly size", f"{k['half_kelly'] * 100:.1f}%",
-                                  help="Fraction of capital Kelly would risk per trade from THIS run's "
-                                       "win-rate × payoff. Half-Kelly is the conservative default; a "
-                                       "non-positive edge sizes at zero.")
-                        for col in trades.select_dtypes(include=["float"]).columns:
-                            trades[col] = trades[col].round(3)
-                        st.dataframe(trades, width="stretch")
-                        st.caption("MAE_pct / MFE_pct = worst / best unrealised move during each trade; "
-                                   "R_multiple = return ÷ worst adverse excursion.")
-                        dl1, dl2 = st.columns(2)
-                        dl1.download_button(
-                            label="📥 Trade Log (CSV)",
-                            data=trades.to_csv(index=False).encode("utf-8"),
-                            file_name="enriched_trade_log.csv",
-                            mime="text/csv",
-                            width="stretch",
-                        )
-                        try:  # per-trade India tax-format breakdown (statutory charges per trade)
-                            tax_df = metrics.tax_breakdown(trades, segment)
-                            dl2.download_button(
-                                label="🧾 India Tax Format (CSV)",
-                                data=tax_df.to_csv(index=False).encode("utf-8"),
-                                file_name="india_tax_breakdown.csv",
-                                mime="text/csv",
-                                width="stretch",
-                                help="Per-trade STT / stamp / exchange / SEBI / brokerage / GST with "
-                                     "gross vs net P&L — for your tax records.",
-                            )
-                        except Exception as _e:  # pragma: no cover - export must never crash the page
-                            dl2.caption(f"Tax export unavailable: {_e}")
-                    else:
-                        st.info("No trades executed.")
-
-                    try:
-                        out_df = df.copy()
-                        out_df["Buy_Signal"] = 0
-                        out_df["Sell_Signal"] = 0
-                        if not trades.empty:
-                            for _, t in trades.iterrows():
-                                if t["EntryBar"] < len(out_df):
-                                    out_df.iloc[t["EntryBar"], out_df.columns.get_loc("Buy_Signal")] = 1
-                                if t["ExitBar"] < len(out_df):
-                                    out_df.iloc[t["ExitBar"], out_df.columns.get_loc("Sell_Signal")] = 1
-                        indicators = st.session_state.get("indicators", [])
-                        for var_name in [c for c in selectable_columns(indicators) if c not in OHLCV]:
-                            attr = safe_name(var_name)
-                            if hasattr(strat_instance, attr):
-                                arr = getattr(strat_instance, attr)
-                                if hasattr(arr, "__len__") and len(arr) == len(out_df):
-                                    out_df[var_name] = list(arr)
-                        if chart_engine == "Plotly":
-                            st.subheader("Interactive Strategy Chart (Plotly)")
-                            st.plotly_chart(
-                                render_plotly_backtest(out_df, trades, indicators),
-                                width="stretch",
-                            )
-                        else:
-                            st.subheader("Interactive Strategy Chart (OpenAlgo)")
-                            chart_height = _openalgo_chart_height(indicators)
-                            html = render_openalgo_backtest(out_df, trades, indicators, height=chart_height)
-                            components.html(html, height=chart_height, scrolling=False)
-                    except Exception as plot_e:
-                        st.warning(f"Could not generate interactive chart: {plot_e}")
-
-                    # #C Real India charges — now applied inside the sim; this is the reconciliation
-                    charges = _render_charges_panel(stats, trades, segment, init_cash, preset)
-
-                    # #4 QuantStats tearsheet + risk analytics
-                    _render_quantstats(stats)
-
-                    # #C Monte-Carlo robustness (bootstrap of the trade sequence)
-                    _render_monte_carlo(trades, init_cash)
-
-                    # --- Save to DB (with buried metrics #5, charges #2, repro hashes #9, equity #6) ---
-                    strat_label = st.session_state.get("strategy_label", "Custom")
-                    config_dict = {
-                        "indicators": st.session_state.get("indicators", []),
-                        "buy_rules": st.session_state.get("buy_rules", []),
-                        "sell_rules": st.session_state.get("sell_rules", []),
-                        "no_trade_rules": st.session_state.get("no_trade_rules", []),
-                        "range_zones": st.session_state.get("range_zones", []),
-                        "risk_management": {
-                            "mode": st.session_state.get("rm_mode", "None (Use Sell Rules Only)"),
-                            "sl_pct": st.session_state.get("sl_pct", 2.0),
-                            "tp_pct": st.session_state.get("tp_pct", 5.0),
-                            "trail_pct": st.session_state.get("trail_pct", 2.0),
-                            "strat_dir": st.session_state.get("strat_dir", "Long Only"),
-                            "risk_pct": st.session_state.get("risk_pct", 1.0),
-                            "max_dd_halt_pct": st.session_state.get("max_dd_halt_pct", 0.0),
-                            "atr_period": st.session_state.get("atr_period", 14),
-                            "atr_stop_mult": st.session_state.get("atr_stop_mult", 2.0),
-                            "max_bars_in_trade": st.session_state.get("max_bars_in_trade", 0),
-                            "breakeven_trigger_pct": st.session_state.get("breakeven_trigger_pct", 0.0),
-                            "partial_exit_pct": st.session_state.get("partial_exit_pct", 0.0),
-                            "partial_trigger_pct": st.session_state.get("partial_trigger_pct", 0.0),
-                            "htf_bias": st.session_state.get("htf_bias", False),
-                            "htf_minutes": st.session_state.get("htf_minutes", 60),
-                            "htf_ema_period": st.session_state.get("htf_ema_period", 50),
-                            "intraday_square_off": st.session_state.get("intraday_square_off", False),
-                        },
-                        "pos_size_type": st.session_state.get("pos_size_type", "Fixed Value per Trade (₹) (Default)"),
-                        "fixed_pos_value": st.session_state.get("fixed_pos_value", 50000.0),
-                        "lot_size": st.session_state.get("lot_size", 1),
+                    st.session_state["bt_single_result"] = {
+                        "file": selected_file,
+                        "selected_row": selected_row,
+                        "code": code,
+                        "df": df,
+                        "stats": stats,
+                        "info": info,
+                        "qreport": qreport,
+                        "init_cash": init_cash,
+                        "segment": segment,
+                        "preset": preset,
+                        "chart_engine": chart_engine,
+                        "saved": False,
                     }
-                    try:
-                        eqd = metrics.equity_curve_daily(stats)
-                        equity_json = json.dumps([[str(d.date()), round(float(v), 2)] for d, v in eqd.items()])
-                    except Exception:
-                        equity_json = "[]"
-                    db.insert_backtest({
-                        "strategy_name": strat_label,
-                        "symbol": selected_row.symbol, "timeframe": selected_row.interval,
-                        "start_date": str(selected_row.start_date), "end_date": str(selected_row.end_date),
-                        "parameters": json.dumps(info.get("best_params", {}) if info else {}),
-                        # return_pct stores the GROSS (charge-free) return; the engine's Return [%]
-                        # is already net of in-sim India charges, so add the charges back.
-                        "return_pct": db.gross_return_before_charges(
-                            sm["return_pct"], charges.get("total"), init_cash
-                        ) if charges else sm["return_pct"],
-                        "max_drawdown_pct": sm["max_drawdown_pct"],
-                        "win_rate_pct": sm["win_rate_pct"], "num_trades": sm["num_trades"],
-                        "sharpe_ratio": sm["sharpe"],
-                        "plot_file": "plotly_native" if chart_engine == "Plotly" else "openalgo_interactive",
-                        "full_stats": clean_stats.to_json(), "strategy_config": json.dumps(config_dict),
-                        "profit_factor": sm["profit_factor"], "expectancy_pct": sm["expectancy_pct"],
-                        "sqn": sm["sqn"], "buy_hold_return_pct": sm["buy_hold_return_pct"],
-                        "quality_score": qreport.get("quality_score"), "segment": segment,
-                        "net_return_pct": charges.get("net_return_pct"), "total_charges": charges.get("total"),
-                        "dataset_hash": repro.hash_dataframe(df),  # content-based (re-download safe)
-                        "config_hash": repro.hash_config(config_dict),
-                        "strategy_hash": repro.hash_text(code), "code_hash": repro.code_version(),
-                        "equity_curve_json": equity_json,
-                        "trades_json": db.trades_to_json(trades),
-                    })
-                    st.success("Backtest saved to database (with charges, quality, repro hashes & equity curve).")
+                    st.session_state.pop("bt_options_result", None)
                 except Exception as e:
                     st.error(f"Error during backtest: {e}")
                     st.code(traceback.format_exc(), language="text")
+
+    options_payload = st.session_state.get("bt_options_result")
+    if options_cfg is not None and options_payload and options_payload.get("file") == selected_file:
+        _render_options_result(options_payload)
+    single_payload = st.session_state.get("bt_single_result")
+    if options_cfg is None and single_payload and single_payload.get("file") == selected_file:
+        _render_single_result(single_payload)
 
     # Walk-forward stays on this page. Options mode reuses the same anchored/rolling control.
     if execute_on_options and options_cfg is not None:

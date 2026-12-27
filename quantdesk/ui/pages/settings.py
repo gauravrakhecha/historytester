@@ -138,6 +138,21 @@ def _editor_frame(segments: dict, fields: tuple[str, ...]) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+def _blank_slab(value) -> str:
+    """Treat missing / NaN slab cells as empty, never the string ``'nan'`` or JSON NaN."""
+    if value is None:
+        return ""
+    try:
+        if pd.isna(value):
+            return ""
+    except (TypeError, ValueError):
+        pass
+    text = str(value).strip()
+    if text.lower() in {"", "[]", "nan", "none", "null", "<na>"}:
+        return ""
+    return text
+
+
 def _apply_frame(df: pd.DataFrame, fields: tuple[str, ...]) -> dict:
     out = {}
     for _, row in df.iterrows():
@@ -159,6 +174,9 @@ def _render_india_charges() -> None:
         "index futures and ₹3,250 per crore of premium on those options (BSE notice 20240927-37). "
         "NSE Futures and Options are unchanged."
     )
+    flash = st.session_state.pop("qd_charge_flash", None)
+    if flash:
+        st.success(flash)
     if "qd_charge_cfg" not in st.session_state:
         st.session_state["qd_charge_cfg"] = india.load_charge_config()
     if "qd_charge_gen" not in st.session_state:
@@ -222,9 +240,16 @@ def _render_india_charges() -> None:
     for col in ("id", "effective_from", "effective_to", "futures_exch", "options_exch", "exch_slabs", "note"):
         if col not in history_df.columns:
             history_df[col] = ""
-    history_df["exch_slabs"] = history_df["exch_slabs"].map(
-        lambda v: v if isinstance(v, str) else ("" if not v else __import__("json").dumps(v, separators=(",", ":")))
-    )
+    def _history_slabs(v):
+        blank = _blank_slab(v)
+        if isinstance(v, str) or blank == "":
+            return blank
+        try:
+            return __import__("json").dumps(v, separators=(",", ":"))
+        except (TypeError, ValueError):
+            return ""
+
+    history_df["exch_slabs"] = history_df["exch_slabs"].map(_history_slabs)
     edited_history = st.data_editor(
         history_df[["id", "effective_from", "effective_to", "futures_exch", "options_exch", "exch_slabs", "note"]],
         key=f"bse_hist_{gen}",
@@ -306,8 +331,8 @@ def _render_india_charges() -> None:
             import json as _json
             for _, rate_row in edited_rates.iterrows():
                 seg_name = str(rate_row["segment"])
-                raw_slabs = str(rate_row.get("exch_slabs") or "").strip()
-                if raw_slabs in {"", "[]", "nan"}:
+                raw_slabs = _blank_slab(rate_row.get("exch_slabs"))
+                if raw_slabs in {"", "[]"}:
                     sched["segments"].setdefault(seg_name, {}).pop("exch_slabs", None)
                 else:
                     sched["segments"].setdefault(seg_name, {})["exch_slabs"] = _json.loads(raw_slabs)
@@ -324,8 +349,8 @@ def _render_india_charges() -> None:
                 "options_exch": str(hist_row.get("options_exch") or "").strip(),
                 "note": str(hist_row.get("note") or "").strip(),
             }
-            raw_slabs = str(hist_row.get("exch_slabs") or "").strip()
-            if raw_slabs not in {"", "[]", "nan"}:
+            raw_slabs = _blank_slab(hist_row.get("exch_slabs"))
+            if raw_slabs not in {"", "[]"}:
                 item["exch_slabs"] = _json.loads(raw_slabs)
             history.append(item)
         cfg["bse_option_schedules"] = history
@@ -394,7 +419,7 @@ def _render_india_charges() -> None:
         else:
             st.session_state["qd_charge_cfg"] = data
             st.session_state["qd_charge_gen"] = gen + 1
-            st.success("Imported charges are saved.")
+            st.session_state["qd_charge_flash"] = "Imported charges are saved."
             st.rerun()
 
 

@@ -55,7 +55,13 @@ def render(ctx):
                     if name.endswith((".csv", ".parquet")):
                         files.append(os.path.join(dirpath, name))
             st.caption(f"{len(files)} file(s) found.")
-        picked = st.multiselect("Files", files, default=files[: min(10, len(files))], key="pf_files")
+        folder_key = str(folder or "")
+        picked = st.multiselect(
+            "Files",
+            files,
+            default=files[: min(10, len(files))],
+            key=f"pf_files::{folder_key}",
+        )
         files = picked
 
     c1, c2, c3 = st.columns(3)
@@ -131,9 +137,14 @@ def render(ctx):
             pine_script=pine_script,
             adjusted=adjusted,
         )
-        with st.spinner("Running portfolio backtest…"):
-            result = run_portfolio_backtest(bars, cfg)
-        st.session_state["portfolio_result"] = result
+        try:
+            with st.spinner("Running portfolio backtest…"):
+                result = run_portfolio_backtest(bars, cfg)
+            st.session_state["portfolio_result"] = result
+        except Exception as exc:  # noqa: BLE001 — Pine/strategy errors must not crash the page
+            st.session_state.pop("portfolio_result", None)
+            st.error(f"Portfolio backtest failed: {exc}")
+            return
 
     result = st.session_state.get("portfolio_result")
     if result is None:

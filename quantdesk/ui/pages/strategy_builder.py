@@ -1130,7 +1130,13 @@ def render(ctx) -> None:
         pm1, pm2, pm3, pm4 = st.columns(4)
         pm1.metric("# Trades", f"{preview_res['trades']}")
         pm2.metric("Return %", f"{preview_res['return_pct']:.2f}%")
-        pm3.metric("Win Rate %", f"{preview_res['win_rate_pct']:.1f}%")
+        win_rate = preview_res.get("win_rate_pct")
+        trades_n = int(preview_res.get("trades") or 0)
+        if trades_n <= 0 or win_rate is None or (isinstance(win_rate, float) and win_rate != win_rate):
+            win_label = "N/A" if trades_n <= 0 else "0.0%"
+        else:
+            win_label = f"{float(win_rate):.1f}%"
+        pm3.metric("Win Rate %", win_label)
         pm4.metric("Max Drawdown %", f"{preview_res['max_dd_pct']:.2f}%")
 
     if compile_clicked:
