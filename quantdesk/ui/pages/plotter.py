@@ -98,35 +98,54 @@ def render(ctx):
                 for col in out_df.select_dtypes(include=["float"]).columns:
                     out_df[col] = out_df[col].round(3)
 
-                st.success(f"Signal sheet generated: {len(out_df)} rows, {len(indicator_names)} indicators, {len(trades)} trades found.")
-                mc1, mc2, mc3 = st.columns(3)
-                mc1.metric("Total Bars", len(out_df))
-                mc2.metric("Buy Signals", int(out_df["Buy_Signal"].sum()))
-                mc3.metric("Sell Signals", int(out_df["Sell_Signal"].sum()))
-                st.dataframe(out_df, width="stretch", height=500)
-
-                st.download_button(
-                    label="📥 Export Signal Sheet to CSV",
-                    data=out_df.to_csv().encode("utf-8"),
-                    file_name="signal_inspector_output.csv",
-                    mime="text/csv",
-                    width="stretch",
-                )
-
-                if chart_engine == "Plotly":
-                    st.subheader("Interactive Signal Visualization (Plotly)")
-                    try:
-                        st.plotly_chart(render_plotly_backtest(out_df, trades, indicators), width="stretch")
-                    except Exception as plot_e:
-                        st.warning(f"Could not generate interactive chart: {plot_e}")
-                else:
-                    st.subheader("Interactive Signal Visualization (OpenAlgo)")
-                    try:
-                        chart_height = _openalgo_chart_height(indicators)
-                        html = render_openalgo_backtest(out_df, trades, indicators, height=chart_height)
-                        components.html(html, height=chart_height, scrolling=False)
-                    except Exception as plot_e:
-                        st.warning(f"Could not generate interactive chart: {plot_e}")
+                st.session_state["plotter_sheet"] = {
+                    "file": selected_file,
+                    "out_df": out_df,
+                    "trades": trades,
+                    "indicators": indicators,
+                    "indicator_names": indicator_names,
+                    "chart_engine": chart_engine,
+                }
             except Exception as e:
+                st.session_state.pop("plotter_sheet", None)
                 st.error(f"Error generating signal sheet: {e}")
                 st.code(traceback.format_exc(), language="text")
+
+    sheet = st.session_state.get("plotter_sheet")
+    if not sheet or sheet.get("file") != selected_file:
+        return
+    out_df = sheet["out_df"]
+    trades = sheet["trades"]
+    indicators = sheet["indicators"]
+    indicator_names = sheet["indicator_names"]
+    chart_engine = sheet.get("chart_engine") or chart_engine
+    st.success(f"Signal sheet generated: {len(out_df)} rows, {len(indicator_names)} indicators, {len(trades)} trades found.")
+    mc1, mc2, mc3 = st.columns(3)
+    mc1.metric("Total Bars", len(out_df))
+    mc2.metric("Buy Signals", int(out_df["Buy_Signal"].sum()))
+    mc3.metric("Sell Signals", int(out_df["Sell_Signal"].sum()))
+    st.dataframe(out_df, width="stretch", height=500)
+
+    st.download_button(
+        label="📥 Export Signal Sheet to CSV",
+        data=out_df.to_csv().encode("utf-8"),
+        file_name="signal_inspector_output.csv",
+        mime="text/csv",
+        width="stretch",
+        key="plotter_dl_csv",
+    )
+
+    if chart_engine == "Plotly":
+        st.subheader("Interactive Signal Visualization (Plotly)")
+        try:
+            st.plotly_chart(render_plotly_backtest(out_df, trades, indicators), width="stretch")
+        except Exception as plot_e:
+            st.warning(f"Could not generate interactive chart: {plot_e}")
+    else:
+        st.subheader("Interactive Signal Visualization (OpenAlgo)")
+        try:
+            chart_height = _openalgo_chart_height(indicators)
+            html = render_openalgo_backtest(out_df, trades, indicators, height=chart_height)
+            components.html(html, height=chart_height, scrolling=False)
+        except Exception as plot_e:
+            st.warning(f"Could not generate interactive chart: {plot_e}")

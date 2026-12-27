@@ -157,9 +157,11 @@ def select_strike(spot: float, side: int, offset, step: int) -> int:
 def select_expiry(expiries, on, min_days: int = 1, *, symbol: Optional[str] = None, series: str = "weekly"):
     """Nearest expiry on or after ``on`` with at least ``min_days`` calendar days left.
 
-    When ``symbol`` is set, the expiry must fall on :func:`expiry_weekday` for
-    that series. A discontinued weekly (the weekday lookup is ``None``) returns
-    ``None``. Holiday shifts are not applied.
+    When ``symbol`` is set, expiries on :func:`expiry_weekday` for that series
+    are preferred. A discontinued weekly (the weekday lookup is ``None``) returns
+    ``None``. Holiday-shifted expiries that actually exist in ``expiries``
+    (typically the previous session) are accepted when no standard-weekday date
+    is available on or after ``on``.
     """
     day = _as_date(on)
     if int(min_days) < 0:
@@ -169,7 +171,9 @@ def select_expiry(expiries, on, min_days: int = 1, *, symbol: Optional[str] = No
         weekday = expiry_weekday(symbol, day, series=series)
         if weekday is None:
             return None
-    found: list[date] = []
+    eligible: list[date] = []
+    weekday_hits: list[date] = []
+    target = _WEEKDAY[weekday] if weekday is not None else None
     for item in expiries or []:
         try:
             expiry = _as_date(item)
@@ -177,12 +181,16 @@ def select_expiry(expiries, on, min_days: int = 1, *, symbol: Optional[str] = No
             continue
         if (expiry - day).days < int(min_days):
             continue
-        if weekday is not None and expiry.weekday() != _WEEKDAY[weekday]:
-            continue
-        found.append(expiry)
-    if not found:
+        eligible.append(expiry)
+        if target is None or expiry.weekday() == target:
+            weekday_hits.append(expiry)
+    if weekday_hits:
+        return min(weekday_hits)
+    if not eligible:
         return None
-    return min(found)
+    # Actual folders/dates win: pick the nearest upcoming expiry, including
+    # holiday-shifted weekly/monthly dates that left the standard weekday.
+    return min(eligible)
 
 
 def make_signals(times, directions, exit_times=None) -> pd.DataFrame:

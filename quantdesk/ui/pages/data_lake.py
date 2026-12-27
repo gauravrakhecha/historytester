@@ -12,6 +12,23 @@ from quantdesk.core.db import get_download_history
 from quantdesk.data.lake.api import DataLake
 
 
+def _alias_isin_map(lake: DataLake, exchange: str) -> dict:
+    """Symbol → ISIN from lake aliases, then the cached master contract."""
+    mapping: dict[str, str] = {}
+    aliases = lake.aliases()
+    if aliases is not None and not aliases.empty:
+        exch = str(exchange or "NSE").upper()
+        for _, row in aliases.iterrows():
+            sym = str(row.get("symbol") or "").strip().upper()
+            isin = str(row.get("isin") or "").strip()
+            if not sym or not isin:
+                continue
+            row_ex = str(row.get("exchange") or exch).upper()
+            if row_ex == exch or sym not in mapping:
+                mapping[sym] = isin
+    return mapping
+
+
 def render(ctx):
     st.title("🦆 Data Lake")
     st.markdown(
@@ -24,6 +41,15 @@ def render(ctx):
     root = st.text_input("Lake directory", value=st.session_state.get("datalake_root", default_root), key="datalake_root_input")
     st.session_state["datalake_root"] = root
     lake = DataLake(root)
+    flash = st.session_state.pop("lake_ingest_flash", None)
+    if flash:
+        kind, message = flash if isinstance(flash, (tuple, list)) and len(flash) == 2 else ("success", str(flash))
+        if kind == "error":
+            st.error(message)
+        elif kind == "warning":
+            st.warning(message)
+        else:
+            st.success(message)
     summary = lake.summary()
     c1, c2, c3, c4, c5 = st.columns(5)
     c1.metric("Instruments", summary["instruments"])
@@ -50,14 +76,20 @@ def render(ctx):
             folder = st.text_input("Folder", value=ctx.default_parquet_dir, key="lake_folder")
             if st.button("Ingest folder", type="primary", key="lake_ingest_folder"):
                 if folder and os.path.isdir(folder):
+                    isin_map = _alias_isin_map(lake, exchange)
                     with st.spinner("Upserting bars into the lake…"):
-                        result = lake.ingest.ingest_folder(folder, exchange=exchange)
-                    st.success(
-                        f"Ingested {result['files']} file(s), {result['rows_upserted']} row upserts."
-                    )
+                        result = lake.ingest.ingest_folder(folder, exchange=exchange, isin_map=isin_map)
+                    msg = f"Ingested {result['files']} file(s), {result['rows_upserted']} row upserts."
                     if result["failed"]:
-                        st.warning(f"{len(result['failed'])} file(s) failed.")
-                        st.dataframe(pd.DataFrame(result["failed"]), width="stretch")
+                        st.session_state["lake_ingest_flash"] = (
+                            "warning",
+                            f"{msg} {len(result['failed'])} file(s) failed.",
+                        )
+                        st.session_state["lake_ingest_failed"] = result["failed"]
+                    else:
+                        st.session_state["lake_ingest_flash"] = ("success", msg)
+                        st.session_state.pop("lake_ingest_failed", None)
+                    st.rerun()
                 else:
                     st.error("Folder not found.")
         elif src == "Bhavcopy CSV":
@@ -79,7 +111,11 @@ def render(ctx):
                 else:
                     with st.spinner("Parsing Bhavcopy…"):
                         result = lake.ingest.ingest_bhavcopy(target, exchange=exchange, trade_date=trade_date)
-                    st.success(f"Upserted {result['rows_upserted']} bars from Bhavcopy.")
+                    st.session_state["lake_ingest_flash"] = (
+                        "success",
+                        f"Upserted {result['rows_upserted']} bars from Bhavcopy.",
+                    )
+                    st.rerun()
         else:
             st.caption("Reads files already downloaded through the Upstox / OpenAlgo adapters.")
             if st.button("Sync from download log", type="primary", key="lake_sync_log"):
@@ -87,9 +123,21 @@ def render(ctx):
                 rows = hist.to_dict(orient="records") if hist is not None and not hist.empty else []
                 with st.spinner("Syncing downloaded files…"):
                     result = lake.ingest.ingest_download_log(rows, exchange=exchange)
-                st.success(f"Synced {result['files']} logged file(s), {result['rows_upserted']} row upserts.")
+                msg = f"Synced {result['files']} logged file(s), {result['rows_upserted']} row upserts."
                 if result["failed"]:
-                    st.dataframe(pd.DataFrame(result["failed"]), width="stretch")
+                    st.session_state["lake_ingest_flash"] = (
+                        "warning",
+                        f"{msg} {len(result['failed'])} file(s) failed.",
+                    )
+                    st.session_state["lake_ingest_failed"] = result["failed"]
+                else:
+                    st.session_state["lake_ingest_flash"] = ("success", msg)
+                    st.session_state.pop("lake_ingest_failed", None)
+                st.rerun()
+
+        failed_rows = st.session_state.get("lake_ingest_failed")
+        if failed_rows:
+            st.dataframe(pd.DataFrame(failed_rows), width="stretch")
 
         st.divider()
         st.subheader("Register / update an instrument")

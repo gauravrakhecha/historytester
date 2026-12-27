@@ -10,8 +10,27 @@ from __future__ import annotations
 import pandas as pd
 
 from quantdesk.core.logging import get_logger
+from quantdesk.data.loader import normalize_timestamps
 
 log = get_logger("data.resample")
+
+
+def _prepare_resample_frame(df: pd.DataFrame) -> pd.DataFrame:
+    """Return a copy indexed by tz-naive IST timestamps, sorted ascending."""
+    frame = df.copy()
+    if "Timestamp" in frame.columns:
+        frame["Timestamp"] = normalize_timestamps(frame["Timestamp"])
+        frame = frame.dropna(subset=["Timestamp"]).sort_values("Timestamp")
+        return frame.set_index("Timestamp")
+    if isinstance(frame.index, pd.DatetimeIndex) or frame.index.name in {"Timestamp", "timestamp", "time"}:
+        idx = pd.Series(pd.to_datetime(frame.index, errors="coerce"), index=frame.index)
+        idx = normalize_timestamps(idx)
+        frame = frame.copy()
+        frame.index = pd.DatetimeIndex(idx)
+        frame = frame[~frame.index.isna()].sort_index()
+        frame.index.name = "Timestamp"
+        return frame
+    raise ValueError("resample needs a Timestamp column or a DatetimeIndex.")
 
 
 def resample_dataframe(df: pd.DataFrame, minutes: int) -> pd.DataFrame:
@@ -27,7 +46,7 @@ def resample_dataframe(df: pd.DataFrame, minutes: int) -> pd.DataFrame:
     """
     if df.empty:
         return df
-    df = df.copy().set_index("Timestamp")
+    df = _prepare_resample_frame(df)
     agg_dict = {"Open": "first", "High": "max", "Low": "min", "Close": "last", "Volume": "sum"}
     if "OI" in df.columns:
         agg_dict["OI"] = "last"

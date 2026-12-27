@@ -387,6 +387,28 @@ def _check_contradictory_bounds(rules: List[Dict[str, Any]], section: str) -> Li
     return warnings
 
 
+def _check_tautological_rule(rule: dict, section: str) -> List[str]:
+    """Flag conditions that are always true or never true, e.g. ``Close > Close``."""
+    if rule.get("is_num"):
+        return []
+    var1 = str(rule.get("var1") or "").strip()
+    var2 = str(rule.get("var2") or "").strip()
+    op = str(rule.get("operator") or "").strip()
+    if not var1 or var1 != var2:
+        return []
+    always_false = {">", "<", "Crosses Above", "Crosses Below"}
+    always_true = {">=", "<=", "=="}
+    negate = bool(rule.get("negate"))
+    label = f"{var1} {op} {var2}"
+    if op in always_false:
+        kind = "always true" if negate else "never true"
+        return [f"{section} rule `{label}` is {kind}."]
+    if op in always_true:
+        kind = "never true" if negate else "always true"
+        return [f"{section} rule `{label}` is {kind}."]
+    return []
+
+
 def check_strategy_sanity(cfg: StrategyConfig | Dict[str, Any]) -> List[str]:
     """Flag common beginner traps, missing exits, and contradictory rule conditions."""
     sc = _coerce_cfg(cfg)
@@ -441,6 +463,7 @@ def check_strategy_sanity(cfg: StrategyConfig | Dict[str, Any]) -> List[str]:
                 issues.append(f"{section_name} rule references unknown column '{r.get('var1')}'.")
             if not r.get("is_num") and r.get("var2") not in legal:
                 issues.append(f"{section_name} rule references unknown column '{r.get('var2')}'.")
+            issues.extend(_check_tautological_rule(r, section_name))
         issues.extend(_check_contradictory_bounds(rules, section_name))
 
     if sc.buy_rules and sc.sell_rules:
