@@ -107,7 +107,23 @@ def _universe_controls(ctx, lake, key_prefix: str):
         folder = st.text_input("Folder of Parquet/CSV files", value=ctx.default_parquet_dir, key=f"{key_prefix}_folder")
         found = _collect_files(folder)
         st.caption(f"{len(found)} file(s) found.")
-        files = st.multiselect("Files", found, default=found[: min(10, len(found))], key=f"{key_prefix}_files")
+        folder_key = str(folder or "")
+        # Scope the Files widget to the active folder so a folder switch cannot
+        # reuse a stale multiselect and leave the picker empty.
+        if key_prefix == "pf":
+            files = st.multiselect(
+                "Files",
+                found,
+                default=found[: min(10, len(found))],
+                key=f"pf_files::{folder_key}",
+            )
+        else:
+            files = st.multiselect(
+                "Files",
+                found,
+                default=found[: min(10, len(found))],
+                key=f"{key_prefix}_files::{folder_key}",
+            )
     return source, universe_name, files
 
 
@@ -285,10 +301,15 @@ def _portfolio_tab(ctx, lake):
             template_params=template_params,
             adjusted=adjusted,
         )
-        with st.spinner("Running portfolio backtest…"):
-            result = run_portfolio_backtest(bars, cfg)
-        st.session_state["portfolio_result"] = result
-        st.session_state["portfolio_bars"] = bars
+        try:
+            with st.spinner("Running portfolio backtest…"):
+                result = run_portfolio_backtest(bars, cfg)
+            st.session_state["portfolio_result"] = result
+            st.session_state["portfolio_bars"] = bars
+        except Exception as exc:  # noqa: BLE001 — Pine/strategy errors must not crash the page
+            st.session_state.pop("portfolio_result", None)
+            st.error(f"Portfolio backtest failed: {exc}")
+            return
 
     result = st.session_state.get("portfolio_result")
     if result is None:

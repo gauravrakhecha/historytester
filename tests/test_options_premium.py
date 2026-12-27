@@ -293,7 +293,14 @@ def test_exit_grid_reuses_paths(tmp_path):
     assert {item.spec.name for item in results} == {spec.name for spec in default_exit_grid()}
 
 
-def test_sync_uses_the_injected_source_only(tmp_path):
+def test_sync_uses_the_injected_source_only(tmp_path, monkeypatch):
+    from quantdesk import config as cfg
+    from quantdesk.core import db as db_mod
+
+    monkeypatch.setattr(cfg, "DB_FILE", str(tmp_path / "sync.db"))
+    monkeypatch.setattr(db_mod, "DB_FILE", str(tmp_path / "sync.db"))
+    monkeypatch.setattr(db_mod, "_initialised", False)
+    db_mod.init_db()
     candles = []
     for minute in range(20):
         stamp = pd.Timestamp("2024-06-06 09:15") + pd.Timedelta(minutes=minute)

@@ -1,10 +1,14 @@
 """Parquet store for expired index-option premiums.
 
-Layout under ``root``::
+Layout under ``root`` (canonical PremiumStore writes)::
 
     {SYMBOL}/expiries.json
     {SYMBOL}/{YYYY-MM-DD}/{strike}CE.parquet
     {SYMBOL}/{YYYY-MM-DD}/{strike}PE.parquet
+
+Options Chain downloads are also readable::
+
+    {SYMBOL}/{YYYY-MM-DD}/{tf}Min/{trading_symbol}.parquet
 
 Each parquet file has columns ``time, open, high, low, close, volume``. Times are
 tz-naive IST wall-clock, the same convention as :mod:`quantdesk.data.loader`.
@@ -18,6 +22,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import tempfile
 from datetime import date, datetime
 from pathlib import Path
@@ -37,6 +42,8 @@ __all__ = [
 ]
 
 _COLUMNS = ("time", "open", "high", "low", "close", "volume")
+_CHAIN_FILE = re.compile(r"(\d+)(CE|PE)$", re.IGNORECASE)
+_TF_DIR_PREF = ("1Min", "1min", "1Minute", "1minute")
 
 
 def _as_date(value) -> date:
@@ -76,6 +83,39 @@ def _strike_of(contract: dict) -> Optional[int]:
             return int(round(float(raw)))
         except (TypeError, ValueError):
             return None
+    return None
+
+
+def _parse_chain_filename(name: str) -> Optional[tuple[int, str]]:
+    stem = Path(str(name)).stem.upper().replace(" ", "").replace("_", "").replace("-", "")
+    match = _CHAIN_FILE.search(stem)
+    if not match:
+        return None
+    return int(match.group(1)), match.group(2).upper()
+
+
+def _chain_file_match(name: str, strike: int, right: str) -> Optional[str]:
+    """Return ``exact`` / ``prefixed`` when ``name`` is the chain file for this contract."""
+    raw = Path(str(name)).stem.upper()
+    tokens = re.split(r"[\s_\-]+", raw)
+    side = str(right).strip().upper()
+    strike_s = str(int(strike))
+    if side in tokens and strike_s in tokens:
+        return "exact"
+    compact = re.sub(r"[\s_\-]", "", raw)
+    if not compact.endswith(side):
+        return None
+    body = compact[: -len(side)]
+    trailing = re.search(r"(\d+)$", body)
+    if not trailing:
+        return None
+    digits = trailing.group(1)
+    if digits == strike_s:
+        return "exact"
+    if digits.endswith(strike_s) and len(digits) > len(strike_s):
+        leftover = digits[: -len(strike_s)]
+        if leftover.isdigit() and 5 <= len(leftover) <= 8:
+            return "prefixed"
     return None
 
 
@@ -202,6 +242,8 @@ class PremiumStore:
             return cached
         path = self._contract_path(name, expiry, strike, side)
         if not path.exists():
+            path = self._chain_layout_path(name, expiry, strike, side)
+        if path is None or not path.exists():
             return None
         frame = pd.read_parquet(path, engine="pyarrow")
         frame = candles_frame(frame.to_dict("records"))
@@ -213,6 +255,30 @@ class PremiumStore:
             self._cache.clear()
         self._cache[key] = indexed
         return indexed
+
+    def _chain_layout_path(self, symbol: str, expiry, strike: int, right: str) -> Optional[Path]:
+        """Locate an Options Chain file ``{expiry}/{tf}Min/{trading_symbol}.parquet``."""
+        folder = self._symbol_dir(symbol) / _iso(expiry)
+        if not folder.is_dir():
+            return None
+        want_strike = int(strike)
+        want_right = str(right).strip().upper()
+        tf_dirs = [child for child in folder.iterdir() if child.is_dir()]
+        tf_dirs.sort(key=lambda p: (0 if p.name in _TF_DIR_PREF else 1, p.name))
+        exact: list[Path] = []
+        prefixed: list[Path] = []
+        for tf_dir in tf_dirs:
+            for path in sorted(tf_dir.glob("*.parquet")):
+                kind = _chain_file_match(path.name, want_strike, want_right)
+                if kind == "exact":
+                    exact.append(path)
+                elif kind == "prefixed":
+                    prefixed.append(path)
+        if exact:
+            return exact[0]
+        if prefixed:
+            return prefixed[0]
+        return None
 
 
 class ExpiredOptionsSource(Protocol):
@@ -270,7 +336,12 @@ class UpstoxExpiredSource:
             raise RuntimeError(self._scrub(exc)) from None
         if not rows:
             return []
-        return list(rows[0][1] or [])
+        first = rows[0]
+        candles = first[1] if len(first) > 1 else []
+        err = first[2] if len(first) > 2 else None
+        if err:
+            raise RuntimeError(self._scrub(err))
+        return list(candles or [])
 
 
 def sync_premiums(
@@ -284,6 +355,7 @@ def sync_premiums(
     expiry_to=None,
     lookback_days: int = 8,
     max_contracts: Optional[int] = None,
+    spot: Optional[float] = None,
 ) -> dict:
     """Download expired option candles into ``store``.
 
@@ -319,7 +391,8 @@ def sync_premiums(
             break
         contracts = source.option_contracts(instrument_key, expiry.isoformat())
         window_start = expiry.fromordinal(expiry.toordinal() - int(lookback_days))
-        for contract in contracts:
+        ordered = _contracts_near_atm(contracts, spot=spot)
+        for contract in ordered:
             if max_contracts is not None and attempted >= max_contracts:
                 break
             right = _right_of(contract)
@@ -333,8 +406,9 @@ def sync_premiums(
             if frame.empty:
                 empty += 1
                 continue
-            store.write_contract(name, expiry, strike, right, frame)
+            path = store.write_contract(name, expiry, strike, right, frame)
             written += 1
+            _log_premium_download(name, contract, key, window_start, expiry, path)
     if kept:
         store.write_expiries(name, list(store.expiries(name)) + kept)
     return {
@@ -345,6 +419,53 @@ def sync_premiums(
         "empty": empty,
         "root": str(store.root),
     }
+
+
+def _contracts_near_atm(contracts, *, spot: Optional[float] = None) -> list[dict]:
+    """Order option contracts by distance from ATM. Non-options stay at the end."""
+    rows = list(contracts or [])
+    strikes = [s for s in (_strike_of(c) for c in rows) if s]
+    atm = None
+    if spot is not None:
+        try:
+            atm = float(spot)
+        except (TypeError, ValueError):
+            atm = None
+    if atm is None or not (atm > 0):
+        if strikes:
+            ordered = sorted(strikes)
+            atm = float(ordered[len(ordered) // 2])
+        else:
+            return rows
+
+    def _key(contract: dict):
+        right = _right_of(contract)
+        strike = _strike_of(contract)
+        if right is None or strike is None:
+            return (1, 10**12, 0)
+        return (0, abs(int(strike) - atm), int(strike))
+
+    return sorted(rows, key=_key)
+
+
+def _log_premium_download(symbol, contract, key, start, end, path) -> None:
+    try:
+        from quantdesk.core.db import log_download
+
+        trading = str(
+            contract.get("trading_symbol") or contract.get("tradingsymbol") or f"{symbol}"
+        )
+        log_download(
+            "Upstox",
+            trading,
+            key,
+            "1 Minute",
+            start,
+            end,
+            str(path),
+        )
+    except Exception:  # noqa: BLE001 — logging must never fail a sync
+        pass
 
 
 def _atomic_text(target: Path, text: str) -> None:

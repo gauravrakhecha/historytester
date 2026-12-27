@@ -100,6 +100,19 @@ def get_expired_contracts(instrument_key, expiry_date, token):
 
 
 # --- historical options candle download (used by the Options Chain page) -----
+def _option_error_message(status: int | None, body: str = "", exc: Exception | None = None) -> str:
+    if status in (401, 403):
+        return f"Upstox authentication failed (HTTP {status}). Refresh the access token and retry."
+    if status:
+        detail = (body or "").strip()
+        if detail:
+            return f"Upstox API error HTTP {status}: {detail[:240]}"
+        return f"Upstox API error HTTP {status}."
+    if exc is not None:
+        return f"Upstox network error: {exc}"
+    return "Upstox options history request failed."
+
+
 async def _fetch_opt_history(session, c, auth_token, from_d, to_d):
     url = (
         f"https://api.upstox.com/v2/expired-instruments/historical-candle/"
@@ -107,12 +120,24 @@ async def _fetch_opt_history(session, c, auth_token, from_d, to_d):
     )
     headers = {"Accept": "application/json", "Authorization": f"Bearer {auth_token}"}
     last_err: str | Exception | None = None
+    last_status: int | None = None
+    last_body = ""
     for attempt in range(3):
         try:
             async with session.get(url, headers=headers) as resp:
                 if resp.status == 200:
                     data = await resp.json()
-                    return c, data.get("data", {}).get("candles", [])
+                    return c, data.get("data", {}).get("candles", []), None
+                last_status = int(resp.status)
+                try:
+                    payload = await resp.json()
+                    last_body = str(
+                        (payload.get("errors") or [{}])[0].get("message")
+                        or payload.get("message")
+                        or ""
+                    )
+                except Exception:  # noqa: BLE001
+                    last_body = ""
                 last_err = f"HTTP {resp.status}"
                 if resp.status in (401, 403):
                     log.warning(
@@ -129,14 +154,18 @@ async def _fetch_opt_history(session, c, auth_token, from_d, to_d):
             "Options history fetch failed for %s after 3 attempts: %r",
             c.get("instrument_key", "?"), last_err,
         )
-    return c, []
+    message = _option_error_message(
+        last_status, last_body, last_err if isinstance(last_err, Exception) else None
+    )
+    return c, [], message
 
 
 def run_options_download(items, auth_token, from_d, to_d, progress_cb=None):
     """Download 1-minute candles for many option contracts concurrently.
 
-    Returns a list of ``(contract_dict, candles_list)``. Mirrors the monolith's inline
-    Options Chain async download (upstox_app.py:1171-1204) but as a reusable helper.
+    Returns a list of ``(contract_dict, candles_list, error_or_None)``. Callers
+    that still unpack two values will fail loudly rather than treating API
+    errors as empty candle lists.
     """
     total = len(items)
 

@@ -75,6 +75,7 @@ class ResearchLab:
         cost_bps: float = 8.0,
         promote: bool = True,
         notes: str = "",
+        symbol: str = "",
     ) -> dict:
         spec = spec or EventSpec()
         params = {
@@ -84,7 +85,7 @@ class ResearchLab:
             "cost_bps": cost_bps,
         }
         run_id = self.patterns.start_run(params, notes=notes)
-        events = self.scan_events(bars, spec)
+        events = self.scan_events(bars, spec, symbol=symbol)
         dataset = _dataset_from_bars(bars, events, lookback=lookback)
         if dataset.empty:
             self.patterns.finish_run(run_id, n_events=0, n_promoted=0)
@@ -118,8 +119,17 @@ class ResearchLab:
     def analogs(self, query, *, metric: str = "cosine", k: int = 10, promoted_only: bool = False) -> dict:
         return scan_analogs(query, self.patterns, metric=metric, k=k, promoted_only=promoted_only)
 
-    def universe_analogs(self, bars: pd.DataFrame, *, metric: str = "cosine", k: int = 5) -> pd.DataFrame:
-        return scan_universe_analogs(bars, self.patterns, metric=metric, k=k)
+    def universe_analogs(
+        self,
+        bars: pd.DataFrame,
+        *,
+        metric: str = "cosine",
+        k: int = 5,
+        promoted_only: bool = False,
+    ) -> pd.DataFrame:
+        return scan_universe_analogs(
+            bars, self.patterns, metric=metric, k=k, promoted_only=promoted_only
+        )
 
 
 def _dataset_from_bars(bars: pd.DataFrame, events: pd.DataFrame, *, lookback: int) -> pd.DataFrame:

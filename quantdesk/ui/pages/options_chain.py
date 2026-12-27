@@ -15,6 +15,7 @@ from quantdesk.brokers.upstox import (
     run_options_download,
 )
 from quantdesk.core.db import log_download
+from quantdesk.data.loader import normalize_timestamps
 from quantdesk.data.resample import resample_dataframe
 from quantdesk.data.saver import format_summary, primary_path, save_frame
 from quantdesk.ui import components as C
@@ -65,6 +66,52 @@ def option_underlyings(master_df: pd.DataFrame, candidates: pd.DataFrame) -> pd.
     # An empty result is legitimate (e.g. a search that only matched non-F&O names), so it is
     # returned as-is; callers only reach here when the master does carry option rows.
     return candidates[mask]
+
+
+def option_type_of(contract) -> str:
+    """Classify CE/PE/FUT from ``instrument_type``, then a strict symbol suffix."""
+    getter = getattr(contract, "get", None)
+    if callable(getter) and not isinstance(contract, (str, bytes)):
+        raw = str(getter("instrument_type") or getter("option_type") or "").strip().upper()
+        symbol = str(getter("trading_symbol") or getter("tradingsymbol") or "")
+    else:
+        raw = ""
+        symbol = str(contract or "")
+    if raw in {"CE", "CALL"}:
+        return "CE"
+    if raw in {"PE", "PUT"}:
+        return "PE"
+    if raw in {"FUT", "FUTURE", "FUTURES"}:
+        return "FUT"
+    text = symbol.upper().strip()
+    compact = text.replace(" ", "").replace("_", "").replace("-", "")
+    if compact.endswith("CE"):
+        return "CE"
+    if compact.endswith("PE"):
+        return "PE"
+    if compact.endswith("FUT"):
+        return "FUT"
+    tokens = text.replace("_", " ").replace("-", " ").split()
+    if "CE" in tokens:
+        return "CE"
+    if "PE" in tokens:
+        return "PE"
+    if "FUT" in tokens:
+        return "FUT"
+    return "Other"
+
+
+def _prepare_option_candles(data) -> pd.DataFrame:
+    df_1m = pd.DataFrame(data, columns=["Timestamp", "Open", "High", "Low", "Close", "Volume", "OI"])
+    df_1m["Timestamp"] = normalize_timestamps(df_1m["Timestamp"])
+    return df_1m.dropna(subset=["Timestamp"]).sort_values("Timestamp").reset_index(drop=True)
+
+
+def _unpack_download_row(row):
+    contract = row[0]
+    candles = row[1] if len(row) > 1 else []
+    error = row[2] if len(row) > 2 else None
+    return contract, candles, error
 
 
 def default_underlying_index(candidates: pd.DataFrame) -> int:
@@ -156,17 +203,7 @@ def render(ctx):
             contracts, err = get_expired_contracts(selected_instrument_key, selected_expiry, token)
             if contracts:
                 df_contracts = pd.DataFrame(contracts)
-                if "trading_symbol" in df_contracts.columns:
-                    def get_opt_type(sym):
-                        s = str(sym).upper()
-                        if "CE" in s:
-                            return "CE"
-                        if "PE" in s:
-                            return "PE"
-                        if "FUT" in s:
-                            return "FUT"
-                        return "Other"
-                    df_contracts["option_type"] = df_contracts["trading_symbol"].apply(get_opt_type)
+                df_contracts["option_type"] = df_contracts.apply(option_type_of, axis=1)
                 st.session_state.contracts_df = df_contracts
                 st.session_state.current_expiry = selected_expiry
                 st.session_state.current_symbol = selected_symbol_name
@@ -266,6 +303,22 @@ def render(ctx):
 
                 downloaded_data = run_options_download(items, token, opt_from_d, opt_to_d, C.make_progress(bar))
                 empty_count = 0
+                api_errors = []
+                unpacked = [_unpack_download_row(row) for row in downloaded_data]
+                for _c, data, err in unpacked:
+                    if err:
+                        api_errors.append(str(err))
+                    elif not data:
+                        empty_count += 1
+                if api_errors and not any(data for _c, data, _e in unpacked):
+                    status.empty()
+                    st.error("Options download failed: " + api_errors[0])
+                    st.stop()
+                if api_errors:
+                    st.error(
+                        f"Upstox returned errors for {len(api_errors)} contract(s). "
+                        f"First error: {api_errors[0]}"
+                    )
 
                 if local_path:
                     try:
@@ -273,10 +326,11 @@ def render(ctx):
                         base_folder = os.path.join(local_path, safe_sym, st.session_state.current_expiry)
                         os.makedirs(base_folder, exist_ok=True)
                         saved_count = 0
-                        for c, data in downloaded_data:
+                        for c, data, err in unpacked:
+                            if err:
+                                continue
                             if data:
-                                df_1m = pd.DataFrame(data, columns=["Timestamp", "Open", "High", "Low", "Close", "Volume", "OI"])
-                                df_1m["Timestamp"] = pd.to_datetime(df_1m["Timestamp"])
+                                df_1m = _prepare_option_candles(data)
                                 for tf in tfs_opt:
                                     df_tf = resample_dataframe(df_1m, tf) if tf > 1 else df_1m
                                     tf_folder = os.path.join(base_folder, f"{tf}Min")
@@ -285,8 +339,6 @@ def render(ctx):
                                     written = save_frame(df_tf, f_path, local_path, opt_csv_dir)
                                     log_download("Upstox", c["trading_symbol"], c["instrument_key"], f"{tf} Minute", opt_from_d, opt_to_d, primary_path(written, f_path))
                                     saved_count += 1
-                            else:
-                                empty_count += 1
                         status.success(f"✅ Saved {saved_count} total Parquet files across {len(tfs_opt)} timeframes inside {base_folder}")
                         if empty_count > 0:
                             st.warning(
@@ -298,17 +350,16 @@ def render(ctx):
                 else:
                     buf = io.BytesIO()
                     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-                        for c, data in downloaded_data:
+                        for c, data, err in unpacked:
+                            if err:
+                                continue
                             if data:
-                                df_1m = pd.DataFrame(data, columns=["Timestamp", "Open", "High", "Low", "Close", "Volume", "OI"])
-                                df_1m["Timestamp"] = pd.to_datetime(df_1m["Timestamp"])
+                                df_1m = _prepare_option_candles(data)
                                 for tf in tfs_opt:
                                     df_tf = resample_dataframe(df_1m, tf) if tf > 1 else df_1m
                                     pq_buf = io.BytesIO()
                                     df_tf.to_parquet(pq_buf, engine="pyarrow")
                                     zf.writestr(f"{tf}Min/{c['trading_symbol']}.parquet", pq_buf.getvalue())
-                            else:
-                                empty_count += 1
                     status.success("Done creating ZIP archive!")
                     if empty_count > 0:
                         st.warning(

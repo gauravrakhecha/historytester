@@ -175,6 +175,18 @@ def _stitch_equity(segments: list, init_cash: float) -> tuple[pd.Series, float]:
     return stitched, running
 
 
+def walk_forward_efficiency(oos_return, is_return) -> float:
+    """OOS/IS ratio. Non-positive in-sample returns are undefined, not a fake edge."""
+    try:
+        is_ann = float(is_return)
+        oos_ann = float(oos_return)
+    except (TypeError, ValueError):
+        return float("nan")
+    if is_ann <= 1e-9:
+        return float("nan")
+    return oos_ann / is_ann
+
+
 def _pack_result(rows, segments, init_cash: float, anchored: bool) -> dict:
     stitched, running = _stitch_equity(segments, init_cash)
     windows_df = pd.DataFrame(rows)
@@ -256,7 +268,7 @@ def walk_forward(
 
         is_ann = metrics.annualized_return(is_stats)
         oos_ann = metrics.annualized_return(oos_stats)
-        wfe = (oos_ann / is_ann) if (is_ann and abs(is_ann) > 1e-9) else float("nan")
+        wfe = walk_forward_efficiency(oos_ann, is_ann)
         rows.append({
             "Window": fold + 1,
             "IS bars": len(is_df), "OOS bars": len(oos_df),
@@ -440,7 +452,7 @@ def walk_forward_options(
 
         is_ret = float(best.metrics.get("return_pct") or 0.0)
         oos_ret = float(oos.metrics.get("return_pct") or 0.0)
-        wfe = (oos_ret / is_ret) if abs(is_ret) > 1e-9 else float("nan")
+        wfe = walk_forward_efficiency(oos_ret, is_ret)
         is_anchor = frame.index[is_start]
         oos_anchor = frame.index[oos_start]
         is_last = frame.index[is_end - 1]

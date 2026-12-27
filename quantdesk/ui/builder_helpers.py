@@ -233,10 +233,23 @@ def run_quick_preview(cfg: StrategyConfig) -> Dict[str, Any]:
         "dataset_label": dataset_label,
         "trades": int(stats.get("# Trades", 0) or 0),
         "return_pct": float(stats.get("Return [%]", 0.0) or 0.0),
-        "win_rate_pct": float(stats.get("Win Rate [%]", 0.0) or 0.0),
+        "win_rate_pct": _finite_pct(stats.get("Win Rate [%]", 0.0), trades=int(stats.get("# Trades", 0) or 0)),
         "max_dd_pct": float(stats.get("Max. Drawdown [%]", 0.0) or 0.0),
         "code": code,
     }
+
+
+def _finite_pct(value, *, trades: int = 0) -> float:
+    """Win-rate helper: 0 trades or NaN becomes 0.0 instead of ``nan%``."""
+    try:
+        if int(trades) <= 0:
+            return 0.0
+        number = float(value)
+    except (TypeError, ValueError):
+        return 0.0
+    if number != number:  # NaN
+        return 0.0
+    return number
 
 
 def render_plain_english_card(cfg: StrategyConfig) -> None:

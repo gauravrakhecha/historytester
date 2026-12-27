@@ -252,18 +252,37 @@ def quantstats_tearsheet_html(returns: pd.Series, benchmark: pd.Series | None = 
     qs = _qs_module()
     if qs is None or returns is None or len(returns) < 2:
         return None
-    import io
+    import tempfile
 
-    buf = io.StringIO()
-    try:
-        qs.reports.html(returns, benchmark=benchmark, output=buf, title="Strategy Tearsheet")
-        return buf.getvalue()
-    except Exception:
+    def _render(with_benchmark: bool) -> str | None:
+        tmp = tempfile.NamedTemporaryFile(suffix=".html", delete=False)
+        path = tmp.name
+        tmp.close()
         try:
-            qs.reports.html(returns, output=buf, title="Strategy Tearsheet")
-            return buf.getvalue()
-        except Exception:
-            return None
+            if with_benchmark:
+                qs.reports.html(returns, benchmark=benchmark, output=path, title="Strategy Tearsheet")
+            else:
+                qs.reports.html(returns, output=path, title="Strategy Tearsheet")
+            with open(path, encoding="utf-8") as fh:
+                html = fh.read()
+            return html or None
+        finally:
+            try:
+                os_remove = __import__("os").remove
+                os_remove(path)
+            except OSError:
+                pass
+
+    try:
+        html = _render(benchmark is not None)
+        if html:
+            return html
+    except Exception:
+        pass
+    try:
+        return _render(False)
+    except Exception:
+        return None
 
 
 def quantstats_metrics(returns: pd.Series) -> dict:
