@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Optional extras `vectorbt`, `portfolio` (`PyPortfolioOpt`), and `quant` keep core installs lightweight. Fast multi-asset parameter sweeps and HRP / risk-parity / min-vol allocation use those libraries when present and otherwise fall back to NumPy/SciPy.
+- Portfolio Backtester adds HRP, Risk Parity, and Min Volatility sizing (zero-lookahead lookback, sector/position caps) plus a Fast Multi-Asset Sweep tab that can load the winning template into the event-driven engine.
+
 ## [10.4.0] - 2026-12-24
 
 Package version **10.4.0** (`pyproject.toml`, `quantdesk/__init__.py`, launcher banners). GitHub-release text: [docs/RELEASE_NOTES_v10_4.md](docs/RELEASE_NOTES_v10_4.md). How to use it: [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md). This changelog entry does not create the git tag.
