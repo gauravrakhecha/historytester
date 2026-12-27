@@ -8,6 +8,7 @@ import re
 import pandas as pd
 import streamlit as st
 
+from quantdesk.config import DEFAULTS
 from quantdesk.core import settings_repo
 from quantdesk.costs import india
 from quantdesk.ui.pages import settings_rules
@@ -80,6 +81,28 @@ def render(ctx):
                      "files (same folder). Only used when the format includes CSV.",
             )
 
+        st.subheader("Portfolio allocation & fast sweep defaults")
+        p1, p2, p3 = st.columns(3)
+        alloc_lookback = p1.text_input(
+            "Allocation lookback (bars)",
+            value=existing.get("alloc_lookback", DEFAULTS["alloc_lookback"]),
+            help="HRP / Risk Parity / Min Volatility use this many return bars strictly before each rebalance.",
+        )
+        sweep_fees = p2.text_input("Sweep fees (fraction)", value=existing.get("sweep_fees", DEFAULTS["sweep_fees"]))
+        sweep_slippage = p3.text_input("Sweep slippage (fraction)", value=existing.get("sweep_slippage", DEFAULTS["sweep_slippage"]))
+        p4, p5, p6 = st.columns(3)
+        sweep_sl_pct = p4.text_input("Sweep stop-loss fraction", value=existing.get("sweep_sl_pct", DEFAULTS["sweep_sl_pct"]))
+        sweep_tgt_pct = p5.text_input("Sweep target fraction", value=existing.get("sweep_tgt_pct", DEFAULTS["sweep_tgt_pct"]))
+        sweep_rank_by = p6.selectbox(
+            "Sweep rank metric",
+            ["sharpe", "sortino", "cagr", "calmar", "win_rate", "profit_factor"],
+            index=["sharpe", "sortino", "cagr", "calmar", "win_rate", "profit_factor"].index(
+                existing.get("sweep_rank_by", DEFAULTS["sweep_rank_by"])
+            ) if existing.get("sweep_rank_by", DEFAULTS["sweep_rank_by"]) in
+            ["sharpe", "sortino", "cagr", "calmar", "win_rate", "profit_factor"] else 0,
+        )
+        sweep_init_cash = st.text_input("Sweep initial cash (₹)", value=existing.get("sweep_init_cash", DEFAULTS["sweep_init_cash"]))
+
         if st.form_submit_button("Save Settings"):
             errors: list[str] = []
             _, err = _parse_float(commission, "Brokerage Commission", min_val=0.0, min_inclusive=True)
@@ -92,6 +115,24 @@ def render(ctx):
             if err:
                 errors.append(err)
             _, err = _parse_float(initial_capital, "Initial Capital", min_val=0.0, min_inclusive=False)
+            if err:
+                errors.append(err)
+            _, err = _parse_float(alloc_lookback, "Allocation lookback", min_val=10.0, max_val=252.0)
+            if err:
+                errors.append(err)
+            _, err = _parse_float(sweep_fees, "Sweep fees", min_val=0.0, max_val=0.05)
+            if err:
+                errors.append(err)
+            _, err = _parse_float(sweep_slippage, "Sweep slippage", min_val=0.0, max_val=0.05)
+            if err:
+                errors.append(err)
+            _, err = _parse_float(sweep_sl_pct, "Sweep stop-loss", min_val=0.0, max_val=0.5)
+            if err:
+                errors.append(err)
+            _, err = _parse_float(sweep_tgt_pct, "Sweep target", min_val=0.0, max_val=1.0)
+            if err:
+                errors.append(err)
+            _, err = _parse_float(sweep_init_cash, "Sweep initial cash", min_val=0.0, min_inclusive=False)
             if err:
                 errors.append(err)
 
@@ -116,6 +157,13 @@ def render(ctx):
                             "initial_capital": initial_capital,
                             "save_format": save_format,
                             "csv_data_dir": csv_data_dir,
+                            "alloc_lookback": alloc_lookback,
+                            "sweep_fees": sweep_fees,
+                            "sweep_slippage": sweep_slippage,
+                            "sweep_sl_pct": sweep_sl_pct,
+                            "sweep_tgt_pct": sweep_tgt_pct,
+                            "sweep_rank_by": sweep_rank_by,
+                            "sweep_init_cash": sweep_init_cash,
                         }
                     )
                     st.success("Settings saved successfully!")

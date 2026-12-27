@@ -42,6 +42,9 @@ dependencies = [
 
 [project.optional-dependencies]
 openalgo = ["flask>=3.0"]
+vectorbt = ["vectorbt>=0.26"]
+portfolio = ["PyPortfolioOpt>=1.5"]
+quant = ["vectorbt>=0.26", "PyPortfolioOpt>=1.5"]
 
 [project.scripts]
 quantdesk-live = "quantdesk.live.signal_runner:main"

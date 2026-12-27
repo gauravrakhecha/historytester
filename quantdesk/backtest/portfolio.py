@@ -13,6 +13,12 @@ from typing import Optional, Sequence
 import numpy as np
 import pandas as pd
 
+from quantdesk.backtest.allocators import (
+    ALLOCATION_MODES,
+    allocate_on_date,
+    canonical_sizing,
+    close_panel,
+)
 from quantdesk.backtest.portfolio_metrics import attribution, monthly_returns_table, summarize_portfolio
 from quantdesk.backtest.portfolio_signals import atr, panel_scores, pine_score_series, strategy_position_series
 from quantdesk.core.logging import get_logger
@@ -28,7 +34,7 @@ log = get_logger("backtest.portfolio")
 class PortfolioConfig:
     initial_capital: float = 1_000_000.0
     max_positions: int = 10
-    sizing: str = "equal_weight"  # equal_weight | fixed_value | atr
+    sizing: str = "equal_weight"  # equal_weight | fixed_value | atr | hrp | risk_parity | min_vol
     fixed_value: float = 100_000.0
     atr_risk_pct: float = 1.0
     atr_period: int = 14
@@ -36,6 +42,7 @@ class PortfolioConfig:
     rebalance: str = "weekly"  # daily | weekly | monthly | signal
     ranking_model: str = "momentum"
     lookback: int = 20
+    alloc_lookback: int = 60
     top_n: Optional[int] = None
     sector_cap: float = 0.40  # max fraction of equity in one sector
     circuit_pct: float = 0.0  # 0 => lock when OHLC all equal; else % move vs prev close
@@ -45,10 +52,12 @@ class PortfolioConfig:
     segment: str = "Equity Delivery"
     preset: str = "zerodha"
     include_dp: bool = True
-    signal_mode: str = "ranking"  # ranking | strategy | pine
+    signal_mode: str = "ranking"  # ranking | strategy | pine | template
     strategy_code: str = ""
     pine_script: str = ""
     pine_params: dict = field(default_factory=dict)
+    strategy_template: str = ""
+    template_params: dict = field(default_factory=dict)
     adjusted: bool = True
 
 
@@ -63,6 +72,8 @@ class PortfolioResult:
     symbol_attribution: pd.DataFrame
     sector_attribution: pd.DataFrame
     config: dict
+    allocation_weights: pd.DataFrame = field(default_factory=pd.DataFrame)
+    allocation_meta: dict = field(default_factory=dict)
 
 
 def _norm_bars(df: pd.DataFrame) -> pd.DataFrame:
@@ -198,6 +209,7 @@ def run_portfolio_backtest(
     config: Optional[PortfolioConfig] = None,
 ) -> PortfolioResult:
     cfg = config or PortfolioConfig()
+    cfg.sizing = canonical_sizing(cfg.sizing)
     data = _norm_bars(bars)
     if data.empty:
         empty = pd.Series(dtype="float64")
@@ -217,6 +229,11 @@ def run_portfolio_backtest(
     if cfg.signal_mode == "strategy" and cfg.strategy_code:
         for isin, grp in data.groupby("isin"):
             strategy_pos[str(isin)] = strategy_position_series(grp, cfg.strategy_code)
+    elif cfg.signal_mode == "template" and cfg.strategy_template:
+        from quantdesk.backtest.vector_sweep import template_position_series
+
+        for isin, grp in data.groupby("isin"):
+            strategy_pos[str(isin)] = template_position_series(grp, cfg.strategy_template, cfg.template_params)
     elif cfg.signal_mode == "pine" and cfg.pine_script:
         rows = []
         for isin, grp in data.groupby("isin"):
@@ -246,6 +263,9 @@ def run_portfolio_backtest(
     exposure_pts = []
     prev_close: dict[str, float] = {}
     turnover_notional = 0.0
+    closes = close_panel(data)
+    weight_rows: list[dict] = []
+    last_alloc_meta: dict = {}
 
     for ts in calendar:
         day = by_date[ts]
@@ -259,8 +279,9 @@ def run_portfolio_backtest(
         do_rebalance = ts in rebalance_days or cfg.rebalance == "signal"
 
         target: list[str] = []
+        alloc_weights = pd.Series(dtype="float64")
         if do_rebalance:
-            if cfg.signal_mode == "strategy" and strategy_pos:
+            if cfg.signal_mode in {"strategy", "template"} and strategy_pos:
                 held_or_enter = []
                 for isin in isins:
                     series = strategy_pos.get(isin)
@@ -277,6 +298,30 @@ def run_portfolio_backtest(
                 sc = sc[sc.index.isin(day.index.astype(str))]
                 ranked = sc.sort_values(ascending=False)
                 target = [str(x) for x in ranked.index[:top_n]]
+
+            if cfg.sizing in ALLOCATION_MODES and target:
+                sectors = {name: (meta.get(name, {}).get("sector") or "Unknown") for name in target}
+                alloc_weights, alloc_info = allocate_on_date(
+                    closes,
+                    ts,
+                    target,
+                    mode=cfg.sizing,
+                    lookback=cfg.alloc_lookback,
+                    sectors=sectors,
+                    sector_cap=cfg.sector_cap,
+                )
+                last_alloc_meta = dict(alloc_info)
+                for name, wt in alloc_weights.items():
+                    weight_rows.append(
+                        {
+                            "timestamp": ts,
+                            "isin": str(name),
+                            "symbol": meta.get(str(name), {}).get("symbol") or str(name),
+                            "weight": float(wt),
+                            "mode": cfg.sizing,
+                            "backend": alloc_info.get("backend"),
+                        }
+                    )
 
         # exits
         if do_rebalance:
@@ -322,7 +367,7 @@ def run_portfolio_backtest(
                 if cfg.sector_cap and eq > 0 and sector_value.get(sec, 0.0) / eq >= cfg.sector_cap:
                     trades.append(_blocked(ts, isin, meta, "BUY", "sector_cap"))
                     continue
-                qty = _size_qty(cfg, book, prices, isin, row, ts, atr_map, slots_left)
+                qty = _size_qty(cfg, book, prices, isin, row, ts, atr_map, slots_left, alloc_weights)
                 filled = _buy(book, ts, isin, row, qty, cfg, meta, trades)
                 if filled:
                     slots_left -= 1
@@ -356,10 +401,12 @@ def run_portfolio_backtest(
         symbol_attribution=by_sym,
         sector_attribution=by_sec,
         config={k: (v if not isinstance(v, dict) else dict(v)) for k, v in cfg.__dict__.items()},
+        allocation_weights=pd.DataFrame(weight_rows),
+        allocation_meta=last_alloc_meta,
     )
 
 
-def _size_qty(cfg, book, prices, isin, row, ts, atr_map, slots_left) -> int:
+def _size_qty(cfg, book, prices, isin, row, ts, atr_map, slots_left, alloc_weights=None) -> int:
     px = float(row["close"])
     eq = book.equity(prices)
     if cfg.sizing == "fixed_value":
@@ -370,6 +417,14 @@ def _size_qty(cfg, book, prices, isin, row, ts, atr_map, slots_left) -> int:
         if np.isfinite(atr_val) and atr_val > 0:
             return int(atr_risk_qty(eq, cfg.atr_risk_pct, atr_val, cfg.atr_mult, 1))
         return int(percent_equity_qty(eq, 100.0 / max(cfg.max_positions, 1), px, 1))
+    if cfg.sizing in ALLOCATION_MODES:
+        weight = 0.0
+        if alloc_weights is not None and isin in alloc_weights.index:
+            weight = float(alloc_weights.loc[isin] or 0.0)
+        if weight <= 0:
+            weight = 1.0 / max(len(alloc_weights) if alloc_weights is not None and len(alloc_weights) else cfg.max_positions, 1)
+        target_value = eq * weight
+        return int(percent_equity_qty(target_value, 100.0, px, 1))
     # equal weight across max slots, limited by remaining cash
     target_value = eq / max(cfg.max_positions, 1)
     return int(percent_equity_qty(target_value, 100.0, px, 1))

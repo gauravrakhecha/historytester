@@ -418,7 +418,7 @@ Pass and fail use Settings → robustness thresholds. A missing metric is not co
 
 ### Portfolio Backtester
 
-Open **Portfolio Backtester**. Heading is the same. Choose a Data Lake universe or a folder of Parquet/CSV files. Set shared capital, max concurrent positions, sizing (equal weight, fixed ₹ per slot, or ATR risk), rebalance schedule, ranking model or compiled Strategy Builder / Pine score, sector cap, circuit filter, volume-participation cap, and India charges. **Run Portfolio Backtest** draws the equity and drawdown chart, CAGR, Sharpe, Sortino, Calmar, win rate, turnover, average exposure, monthly returns, per-symbol and per-sector P&L, and a downloadable trade ledger.
+Open **Portfolio Backtester**. Heading is the same. Choose a Data Lake universe or a folder of Parquet/CSV files. Set shared capital, max concurrent positions, sizing (equal weight, fixed ₹ per slot, ATR risk, HRP, Risk Parity, or Min Volatility), allocation lookback, rebalance schedule, ranking model or compiled Strategy Builder / Pine score, sector cap, circuit filter, volume-participation cap, and India charges. **Run Portfolio Backtest** draws the equity and drawdown chart, CAGR, Sharpe, Sortino, Calmar, win rate, turnover, average exposure, monthly returns, allocation weights, per-symbol and per-sector P&L, and a downloadable trade ledger. The **Fast Multi-Asset Sweep** tab runs a vectorized parameter grid (EMA/SMA crossover, RSI mean-reversion, Donchian breakout, KAMA trend) and can load the top row into the event-driven engine. Sweep fees, slippage, stops, and rank metric defaults live on **Settings**.
 
 ### Underlying F&O Backtester
 
