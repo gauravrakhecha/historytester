@@ -67,8 +67,11 @@ def reconcile_gross_net(return_pct, net_return_pct, total_charges, initial_capit
     """Return (gross, net) for display.
 
     Runs saved before this fix stored the engine's ``Return [%]`` (already NET of in-sim India
-    charges) in ``return_pct``, so gross == net even though charges were recorded. When the
-    stored gross equals the net but charges are non-zero, rebuild gross = net + charges/capital.
+    charges) in ``return_pct``, so the stored value sits on the net figure even though charges
+    were recorded. Legacy ``return_pct`` may also be rounded more coarsely than 3 dp, so a
+    stored value that is closer to net than to the charge-adjusted gross is treated as legacy
+    and rebuilt as gross = net + charges/capital. New rows already store gross and are left
+    unchanged.
     """
     def _f(v):
         try:
@@ -83,9 +86,23 @@ def reconcile_gross_net(return_pct, net_return_pct, total_charges, initial_capit
     if gross is None:
         gross = net
     cap = _f(initial_capital)
-    if ch and abs(ch) > 0 and abs(gross - net) <= 0.005 and cap and cap > 0:  # legacy return_pct may be rounded to 3 dp
-        gross = net + ch / cap * 100.0
+    if ch and abs(ch) > 0 and cap and cap > 0:
+        reconstructed = net + ch / cap * 100.0
+        # Legacy rows stored net (possibly rounded) in return_pct; new rows stored gross.
+        if abs(gross - net) < abs(gross - reconstructed):
+            gross = reconstructed
     return gross, net
+
+
+def comparison_table_for_display(comp: pd.DataFrame, metric_cols) -> pd.DataFrame:
+    """Transpose selected-run metrics and stringify cells for Arrow-safe display.
+
+    After ``.T``, each run column mixes labels (strategy/symbol/timeframe) with numbers, which
+    makes Streamlit/PyArrow emit mixed-type conversion warnings. Casting every cell to string
+    keeps the comparison readable and the conversion clean.
+    """
+    view = comp[[c for c in metric_cols if c in comp.columns]].T
+    return view.fillna("").astype(str)
 
 
 def _trades_from_json(blob) -> pd.DataFrame | None:
@@ -147,7 +164,7 @@ def render(ctx):
             metric_cols = ["strategy_name", "symbol", "timeframe", "return_pct", "net_return_pct",
                            "buy_hold_return_pct", "max_drawdown_pct", "win_rate_pct", "sharpe_ratio",
                            "sqn", "profit_factor", "num_trades", "quality_score", "total_charges"]
-            st.dataframe(comp[[c for c in metric_cols if c in comp.columns]].T, width="stretch")
+            st.dataframe(comparison_table_for_display(comp, metric_cols), width="stretch")
 
             curves = {}
             with connect() as c2:
@@ -254,7 +271,7 @@ def render(ctx):
         delete_id = st.number_input("Run ID to delete", min_value=1, step=1, value=int(run_id))
         confirm = st.checkbox(
             f"Yes, permanently delete run #{int(delete_id)} — this cannot be undone.",
-            key="confirm_delete_run")
+            key=f"confirm_delete_run_{run_id}")
         if st.button("Delete Run", type="primary", disabled=not confirm):
             try:
                 with connect() as conn3:

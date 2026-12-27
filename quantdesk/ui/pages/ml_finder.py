@@ -15,6 +15,74 @@ from quantdesk.strategy.indicators import partition_features
 from quantdesk.strategy.models import OHLCV, selectable_columns
 from quantdesk.viz.charts import feature_importance_bar
 
+_ML_RESULT_KEY = "ml_finder_last_result"
+
+
+def _render_mining_results(payload: dict) -> None:
+    """Draw the last successful mining run from session state."""
+    target_metric = payload.get("target_metric") or ""
+    n_trades = payload.get("n_trades")
+    if n_trades is not None:
+        st.info(f"Aggregated {int(n_trades)} historical trades for Machine Learning.")
+
+    result = payload["result"]
+    m1, m2, m3 = st.columns(3)
+    m1.metric(
+        label=f"Baseline Win Rate ({target_metric})",
+        value=f"{result['baseline_win_rate']:.1f}%",
+        help="Raw probability of success across ALL trades before the ML filter.",
+    )
+    if result.get("baseline_win_rate_oos") is not None:
+        m2.metric(
+            "Out-of-sample baseline",
+            f"{result['baseline_win_rate_oos']:.1f}%",
+            help="Baseline win-rate on the held-out (unseen) trades — rules must beat this.",
+        )
+    m3.metric(
+        "Train / Test trades",
+        f"{result['n_train']} / {result['n_test']}",
+        help=f"Validation: {result['validation']}.",
+    )
+
+    st.subheader("📊 Which Indicators Matter Most?")
+    importance = result.get("importance")
+    if importance is not None and not importance.empty:
+        st.plotly_chart(feature_importance_bar(importance), width="stretch")
+    else:
+        st.caption("No single indicator stood out (importance is exploratory only).")
+
+    st.subheader("✅ Validated Patterns (out-of-sample)")
+    st.caption(
+        f"Mined on training trades, scored on unseen trades ({result['validation']}), and "
+        "promoted only if they clear the sample-size floor, survive Benjamini-Hochberg "
+        "FDR correction, and keep a conservative (Wilson) edge over the baseline."
+    )
+    if result.get("rules"):
+        for i, r in enumerate(result["rules"]):
+            st.success(
+                f"**Pattern {i+1}** — OOS Win Rate **{r['prob']:.1f}%** "
+                f"(conservative ≥ {r['wilson_lb']:.1f}%) over **{r['samples']}** unseen trades · "
+                f"in-sample {r['train_prob']:.1f}% · FDR q={r['q_value']:.3f}\n\n👉 **IF** {r['rule']}"
+            )
+    else:
+        st.warning(result.get("warning") or "No pattern survived out-of-sample validation.")
+
+    candidates = result.get("candidate_rules") or []
+    if candidates:
+        with st.expander(
+            f"🔬 Exploratory candidates that FAILED validation ({len(candidates)})",
+            expanded=False,
+        ):
+            st.caption("Looked promising in-sample but did not prove out — treat as noise until they do.")
+            for r in candidates:
+                st.info(
+                    f"In-sample {r['train_prob']:.1f}% → OOS {r['prob']:.1f}% over {r['samples']} unseen "
+                    f"trades · rejected: {r.get('reason', 'n/a')}\n\n• IF {r['rule']}"
+                )
+
+    with st.expander("View Raw Decision Tree Logic", expanded=False):
+        st.code(result.get("tree_text") or "", language="text")
+
 
 def render(ctx):
     st.header("🤖 Machine Learning Pattern Finder")
@@ -50,6 +118,11 @@ def render(ctx):
             batch_folder = st.text_input("Folder containing multiple datasets (Parquet/CSV)", value=ctx.default_parquet_dir)
             if batch_folder and os.path.exists(batch_folder):
                 files_to_process = batch_mod.find_data_files(batch_folder)
+            elif batch_folder:
+                st.error(
+                    f"Bulk folder does not exist: `{batch_folder}`. "
+                    "Enter a valid folder path containing Parquet/CSV datasets."
+                )
     with col2:
         target_metric = st.selectbox("Define 'Success'", ["Win (Return > 0)", "High R:R (Return > 1%)"])
     with col3:
@@ -107,82 +180,45 @@ def render(ctx):
                 "None of the selected dataset file(s) exist on disk. "
                 "Run **Data Management -> Start Recovery Scan** or re-download the data."
             )
-            return
-        missing_count = len(files_to_process) - len(existing_files)
-        if missing_count > 0:
-            st.warning(f"Skipping {missing_count} missing dataset file(s) not found on disk.")
-        with st.spinner("Running deep backtest and extracting indicator features (multi-core)..."):
-            try:
-                params = settings_repo.backtest_params()
-                all_trades = batch_mod.extract_trades(
-                    existing_files, code, params["initial_capital"], params["total_commission"],
-                    params["margin"], selected_features,
-                )
-                if not all_trades:
-                    st.error("No trades executed across any datasets.")
-                    return
-                trades_df = pd.concat(all_trades, ignore_index=True)
-                st.info(f"Aggregated {len(trades_df)} historical trades for Machine Learning.")
-
-                result = mine_patterns(
-                    trades_df, selected_features, target_metric, int(min_trades_filter),
-                    raw_features=sel_raw, k_folds=k_folds, sample_floor=int(sample_floor),
-                )
-                if result["error"]:
-                    st.error(result["error"])
-                    return
-
-                m1, m2, m3 = st.columns(3)
-                m1.metric(
-                    label=f"Baseline Win Rate ({target_metric})",
-                    value=f"{result['baseline_win_rate']:.1f}%",
-                    help="Raw probability of success across ALL trades before the ML filter.",
-                )
-                if result["baseline_win_rate_oos"] is not None:
-                    m2.metric("Out-of-sample baseline", f"{result['baseline_win_rate_oos']:.1f}%",
-                              help="Baseline win-rate on the held-out (unseen) trades — rules must beat this.")
-                m3.metric("Train / Test trades", f"{result['n_train']} / {result['n_test']}",
-                          help=f"Validation: {result['validation']}.")
-
-                st.subheader("📊 Which Indicators Matter Most?")
-                if not result["importance"].empty:
-                    st.plotly_chart(feature_importance_bar(result["importance"]), width="stretch")
-                else:
-                    st.caption("No single indicator stood out (importance is exploratory only).")
-
-                st.subheader("✅ Validated Patterns (out-of-sample)")
-                st.caption(
-                    f"Mined on training trades, scored on unseen trades ({result['validation']}), and "
-                    "promoted only if they clear the sample-size floor, survive Benjamini-Hochberg "
-                    "FDR correction, and keep a conservative (Wilson) edge over the baseline."
-                )
-                if result["rules"]:
-                    for i, r in enumerate(result["rules"]):
-                        st.success(
-                            f"**Pattern {i+1}** — OOS Win Rate **{r['prob']:.1f}%** "
-                            f"(conservative ≥ {r['wilson_lb']:.1f}%) over **{r['samples']}** unseen trades · "
-                            f"in-sample {r['train_prob']:.1f}% · FDR q={r['q_value']:.3f}\n\n👉 **IF** {r['rule']}"
+        else:
+            missing_count = len(files_to_process) - len(existing_files)
+            if missing_count > 0:
+                st.warning(f"Skipping {missing_count} missing dataset file(s) not found on disk.")
+            with st.spinner("Running deep backtest and extracting indicator features (multi-core)..."):
+                try:
+                    params = settings_repo.backtest_params()
+                    all_trades = batch_mod.extract_trades(
+                        existing_files, code, params["initial_capital"], params["total_commission"],
+                        params["margin"], selected_features,
+                    )
+                    if not all_trades:
+                        st.error("No trades executed across any datasets.")
+                    else:
+                        trades_df = pd.concat(all_trades, ignore_index=True)
+                        result = mine_patterns(
+                            trades_df, selected_features, target_metric, int(min_trades_filter),
+                            raw_features=sel_raw, k_folds=k_folds, sample_floor=int(sample_floor),
                         )
-                    st.session_state["last_ml_rules"] = result["rules"]
-                    st.session_state["last_ml_target"] = target_metric
-                else:
-                    st.warning(result["warning"] or "No pattern survived out-of-sample validation.")
-                    st.session_state["last_ml_rules"] = None
+                        if result["error"]:
+                            st.error(result["error"])
+                        else:
+                            st.session_state[_ML_RESULT_KEY] = {
+                                "result": result,
+                                "target_metric": target_metric,
+                                "n_trades": int(len(trades_df)),
+                            }
+                            if result["rules"]:
+                                st.session_state["last_ml_rules"] = result["rules"]
+                                st.session_state["last_ml_target"] = target_metric
+                            else:
+                                st.session_state["last_ml_rules"] = None
+                except Exception as e:
+                    st.error(f"Error during ML analysis: {e}")
+                    st.code(traceback.format_exc(), language="text")
 
-                if result["candidate_rules"]:
-                    with st.expander(f"🔬 Exploratory candidates that FAILED validation ({len(result['candidate_rules'])})", expanded=False):
-                        st.caption("Looked promising in-sample but did not prove out — treat as noise until they do.")
-                        for r in result["candidate_rules"]:
-                            st.info(
-                                f"In-sample {r['train_prob']:.1f}% → OOS {r['prob']:.1f}% over {r['samples']} unseen "
-                                f"trades · rejected: {r.get('reason', 'n/a')}\n\n• IF {r['rule']}"
-                            )
-
-                with st.expander("View Raw Decision Tree Logic", expanded=False):
-                    st.code(result["tree_text"], language="text")
-            except Exception as e:
-                st.error(f"Error during ML analysis: {e}")
-                st.code(traceback.format_exc(), language="text")
+    payload = st.session_state.get(_ML_RESULT_KEY)
+    if payload:
+        _render_mining_results(payload)
 
     if st.session_state.get("last_ml_rules"):
         st.divider()
