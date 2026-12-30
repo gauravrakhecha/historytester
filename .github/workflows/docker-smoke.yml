@@ -41,6 +41,15 @@ jobs:
           docker exec quantdesk-ci python -c "from pathlib import Path; p=Path('/app/quantdesk/viz/assets/openalgo-charts/dist/openalgo-charts.standalone.js'); assert p.is_file() and p.stat().st_size > 1000"
           docker exec quantdesk-ci python -c "from pathlib import Path; assert any(Path('/app/userdata/strategies').glob('*.json'))"
 
+      - name: Saved .env keys load when host .env is copied from .env.example
+        run: |
+          docker rm -f quantdesk-ci
+          docker tag quantdesk:ci quantdesk:local
+          chmod +x docker/check_saved_env.sh
+          ./docker/check_saved_env.sh
+
       - name: Logs on failure
         if: failure()
-        run: docker logs quantdesk-ci || true
+        run: |
+          docker logs quantdesk-ci || true
+          docker logs quantdesk-env-check || true

@@ -1,0 +1,2 @@
+# Windows launchers must keep CRLF so cmd.exe parses labels and blocks correctly.
+*.bat text eol=crlf

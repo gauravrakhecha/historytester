@@ -25,9 +25,9 @@ need_docker() {
 }
 
 wait_healthy() {
-  local i
+  local attempt
   echo "[INFO] Waiting for http://localhost:8501 to become healthy..."
-  for i in $(seq 1 60); do
+  for attempt in $(seq 1 60); do
     if command -v curl >/dev/null 2>&1; then
       if curl -fsS "http://127.0.0.1:8501/_stcore/health" >/dev/null 2>&1; then
         return 0
@@ -37,7 +37,7 @@ wait_healthy() {
     fi
     sleep 2
   done
-  echo "[ERROR] QuantDesk did not become healthy. Check: docker compose logs" >&2
+  echo "[ERROR] QuantDesk did not become healthy after ${attempt} checks. Check: docker compose logs" >&2
   exit 1
 }
 

@@ -20,7 +20,6 @@ services:
       QUANTDESK_DATA_DIR: /app/userdata/data
       QUANTDESK_DATALAKE_DIR: /app/userdata/datalake
       MODULAR_DB_FILE: /app/userdata/quantdesk_data.db
-      UPSTOX_REDIRECT_URI: ${UPSTOX_REDIRECT_URI:-http://localhost:8501}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     restart: unless-stopped

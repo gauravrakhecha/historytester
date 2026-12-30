@@ -10,8 +10,10 @@ The container listens on port **8501**. Desktop Compose publishes that port on *
 - Dependencies pinned in [`docker/requirements.lock`](../docker/requirements.lock), generated from [`requirements.txt`](../requirements.txt) plus the optional extras **Flask** (`quantdesk[openalgo]`) and **PyPortfolioOpt** (`quantdesk[portfolio]`)
 - **vectorbt** is left out on purpose. It installs on linux/amd64 but adds a large numerical stack. Portfolio sweeps already fall back to the NumPy engine when vectorbt is missing
 - Vendored OpenAlgo Charts under `quantdesk/viz/assets/openalgo-charts/dist/` (including `openalgo-charts.standalone.js`)
-- A non-root user `quantdesk` (uid 10001)
+- A non-root user `quantdesk` (uid **10001**)
 - `HEALTHCHECK` against `http://127.0.0.1:8501/_stcore/health`
+
+On the verification host, `docker images` reported **2.93 GB** (unique layers about 2.79 GB). Reported size varies with the Docker version and storage driver.
 
 `.dockerignore` drops `.git`, virtualenvs, caches, `.env*`, logs, `/data/`, `/datalake/`, `*.db`, `progress.json`, `plots/`, `/build/`, and tests. It does **not** drop every `dist/` folder, because the chart bundle lives in `quantdesk/viz/assets/openalgo-charts/dist/`.
 
@@ -45,17 +47,26 @@ On first start, if `strategies/`, `indicator_presets/`, or `pine_scripts/` on th
 
 `docker compose down` and `docker compose up -d --build` keep the named volume. **`docker compose down -v` deletes it.** Back up before that.
 
-Optional bind mount instead of the named volume (Linux: the directory must be writable by uid 10001):
+**Linux bind mount ownership.** If you replace the named volume with a host folder, that folder **must be owned by uid 10001** (the non-root `quantdesk` user). A directory owned by your login user will make the container fail to write the database, `.env`, and data lake:
+
+```bash
+mkdir -p userdata
+sudo chown -R 10001:10001 userdata
+```
 
 ```yaml
 volumes:
   - ./userdata:/app/userdata
 ```
 
+The optional OpenAlgo sidecar under `services/openalgo` is **not** persisted by this Compose stack. That folder is outside `/app/userdata`. Run OpenAlgo on the host, or mount `services/` yourself if you add a sidecar later.
+
+**Saved broker keys.** Sidebar **Save to .env** writes `/app/userdata/.env`. Compose `env_file` is optional (`required: false`). Do **not** put blank `UPSTOX_API_KEY=` lines in the host `.env`: Compose injects those empty strings, and the app will not override an existing variable, so the saved keys silently stop loading after a restart.
+
 ## Desktop setup (Windows)
 
 1. Install [Docker Desktop](https://www.docker.com/products/docker-desktop/) and start it.
-2. Optional: copy [`.env.example`](../.env.example) to `.env` and fill Upstox keys. Compose loads `.env` when the file exists.
+2. Optional: copy [`.env.example`](../.env.example) to `.env` only if you need host-level overrides. Leave Upstox and OpenAlgo secret lines commented unless you are setting a real value. Blank `KEY=` lines override keys saved later with **Save to .env**. Compose loads `.env` when the file exists and ignores a missing file.
 3. Double-click `QuantDesk.bat`.
 
 `QuantDesk.bat`:
@@ -135,7 +146,9 @@ Edit `.env`:
 - `QD_DOMAIN` — the hostname only, no `https://`
 - `QD_BASIC_AUTH_USER` — login name
 - `QD_BASIC_AUTH_HASH` — bcrypt hash (see below)
-- Optional Upstox key and secret
+- Optional Upstox key and secret: uncomment those lines and fill real values. Do not leave `UPSTOX_API_KEY=` blank.
+
+Desktop Compose does not set `UPSTOX_REDIRECT_URI`, so a value saved in the volume `.env` or the app default `http://localhost:8501` applies. Cloud Compose sets `UPSTOX_REDIRECT_URI=https://${QD_DOMAIN}`.
 
 Generate the bcrypt hash (Caddy `basic_auth` expects bcrypt):
 
@@ -187,7 +200,7 @@ If OpenAlgo runs on the **same VPS host** (not in this Compose file), set the Qu
 
 If OpenAlgo listens only on `127.0.0.1` on the host, the container still cannot reach it through the published host port unless OpenAlgo binds a reachable address or you add a host firewall rule you understand. Prefer OpenAlgo on the host gateway, and do not publish OpenAlgo to the public internet without its own authentication.
 
-This stack does not enable live trading automation.
+This stack does not enable live trading automation. The `services/openalgo` sidecar tree is not stored on the QuantDesk userdata volume.
 
 ## Authentication and security
 
