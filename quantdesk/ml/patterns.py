@@ -143,6 +143,71 @@ def _zscore_per_instrument(ml_df: pd.DataFrame, raw_cols: List[str], source_col:
         ml_df[col] = z.replace([np.inf, -np.inf], np.nan).fillna(0.0)
 
 
+def _apply_train_zscore(
+    Xv: np.ndarray,
+    tr_idx: np.ndarray,
+    te_idx: np.ndarray,
+    raw_col_indices: List[int],
+    sources: Optional[np.ndarray],
+) -> Tuple[np.ndarray, np.ndarray]:
+    """Fit per-instrument (mean, std) on ``tr_idx`` ONLY and z-score both train & test.
+
+    Prevents train/test leakage when pooling raw/absolute features across instruments.
+    """
+    Xtr = Xv[tr_idx].copy()
+    Xte = Xv[te_idx].copy()
+    if not raw_col_indices or sources is None:
+        return Xtr, Xte
+    tr_src = sources[tr_idx]
+    te_src = sources[te_idx]
+    unique_tr = pd.unique(tr_src)
+    for ci in raw_col_indices:
+        tr_col = Xtr[:, ci]
+        te_col = Xte[:, ci]
+        tr_out = np.zeros_like(tr_col, dtype="float64")
+        te_out = np.zeros_like(te_col, dtype="float64")
+        for src in unique_tr:
+            m_tr = tr_src == src
+            vals = tr_col[m_tr]
+            if vals.size <= 1:
+                continue
+            mean = float(np.mean(vals))
+            std = float(np.std(vals, ddof=1))
+            if not np.isfinite(std) or std == 0.0:
+                continue
+            tr_out[m_tr] = (vals - mean) / std
+            m_te = te_src == src
+            if m_te.any():
+                te_out[m_te] = (te_col[m_te] - mean) / std
+        Xtr[:, ci] = np.where(np.isfinite(tr_out), tr_out, 0.0)
+        Xte[:, ci] = np.where(np.isfinite(te_out), te_out, 0.0)
+    return Xtr, Xte
+
+
+def _to_utc_sort_key(value):
+    """Convert one timestamp to UTC. Naive values are exchange-local IST, not UTC."""
+    ts = pd.to_datetime(value, errors="coerce")
+    if pd.isna(ts):
+        return pd.NaT
+    ts = pd.Timestamp(ts)
+    if ts.tzinfo is None:
+        ts = ts.tz_localize("Asia/Kolkata")
+    return ts.tz_convert("UTC")
+
+
+def _sort_by_time_safe(work: pd.DataFrame, time_col: str) -> pd.DataFrame:
+    """Sort by ``time_col`` safely even when pooled datasets mix tz-aware and tz-naive timestamps."""
+    if time_col not in work.columns:
+        return work
+    try:
+        return work.sort_values(time_col, kind="stable")
+    except TypeError:
+        # Naive QuantDesk timestamps are IST wall-clock; localize before UTC conversion.
+        key = work[time_col].map(_to_utc_sort_key)
+        order = key.argsort(kind="mergesort")
+        return work.iloc[order]
+
+
 def _make_target(rets: pd.Series, target_metric: str, ret_col: str) -> np.ndarray:
     hi_thresh = 0.01 if ret_col == "ReturnPct" else 1.0  # ">1%" => 0.01 as a fraction
     if target_metric == "Win (Return > 0)":
@@ -239,15 +304,12 @@ def mine_patterns(
 
     work = trades_df.copy()
 
-    # (1) Per-instrument normalization of raw/absolute features BEFORE pooling.
-    raw_cols = [f"Entry_{v}" for v in (raw_features or []) if f"Entry_{v}" in work.columns]
-    if raw_cols:
-        _zscore_per_instrument(work, raw_cols, source_col)
+    # (1) Time-order so the holdout / walk-forward respects chronology (handles mixed tz).
+    work = _sort_by_time_safe(work, time_col).reset_index(drop=True)
 
-    # (2) Time-order so the holdout / walk-forward respects chronology.
-    if time_col in work.columns:
-        work = work.sort_values(time_col, kind="stable")
-    work = work.reset_index(drop=True)
+    # (2) Sanitize non-finite values (+-inf) before dropna so sklearn/XGBoost never crash.
+    for col in feature_cols:
+        work[col] = pd.to_numeric(work[col], errors="coerce").replace([np.inf, -np.inf], np.nan)
 
     ml_df = work.dropna(subset=feature_cols).copy()
     if len(ml_df) < min_trades:
@@ -274,12 +336,22 @@ def mine_patterns(
         )
         return out
 
-    # (3) XGBoost importance — DESCRIPTIVE ONLY (full matrix; not part of the OOS gate).
+    raw_cols = [f"Entry_{v}" for v in (raw_features or []) if f"Entry_{v}" in feature_cols]
+    raw_col_indices = [feature_cols.index(c) for c in raw_cols]
+    sources = ml_df[source_col].to_numpy() if (raw_col_indices and source_col in ml_df.columns) else None
+
+    # (3) XGBoost importance — DESCRIPTIVE ONLY (not part of the OOS gate).
     try:
+        X_xgb = X.copy()
+        if raw_cols and source_col in ml_df.columns:
+            tmp = ml_df[feature_cols + [source_col]].copy()
+            _zscore_per_instrument(tmp, raw_cols, source_col)
+            X_xgb = tmp[feature_cols].copy()
+            X_xgb.columns = X.columns
         model_xgb = xgb.XGBClassifier(
             n_estimators=100, max_depth=4, learning_rate=0.1, random_state=random_state
         )
-        model_xgb.fit(X, y)
+        model_xgb.fit(X_xgb, y)
         feat_imp_df = pd.DataFrame(
             {"Feature": X.columns, "Importance": model_xgb.feature_importances_}
         ).sort_values("Importance", ascending=True)
@@ -293,14 +365,17 @@ def mine_patterns(
         return DecisionTreeClassifier(max_depth=3, min_samples_leaf=leaf_min, random_state=random_state)
 
     # (4) Mine candidate rules on TRAIN, score them on OUT-OF-SAMPLE trades.
+    #     Per-instrument z-scoring is fit ONLY on each fold's training split (no leakage).
     if k_folds and k_folds >= 2:
         candidates, n_train, n_test, tree_text, oos_baseline = _mine_kfold(
-            Xv, y, names, _new_tree, k_folds
+            Xv, y, names, _new_tree, k_folds,
+            raw_col_indices=raw_col_indices, sources=sources,
         )
         out["validation"] = f"Walk-forward ({k_folds}-fold, time-ordered)"
     else:
         candidates, n_train, n_test, tree_text, oos_baseline = _mine_holdout(
-            Xv, y, names, _new_tree, holdout_frac
+            Xv, y, names, _new_tree, holdout_frac,
+            raw_col_indices=raw_col_indices, sources=sources,
         )
         out["validation"] = f"Time-ordered holdout ({int(round((1 - holdout_frac) * 100))}/" \
                             f"{int(round(holdout_frac * 100))})"
@@ -375,14 +450,16 @@ def _rule_record(rule_str: str, train_n: int, train_wins: int, test_n: int, test
     }
 
 
-def _mine_holdout(Xv, y, names, new_tree, holdout_frac):
+def _mine_holdout(Xv, y, names, new_tree, holdout_frac, *, raw_col_indices=None, sources=None):
     """Single time-ordered holdout. Returns (candidates, n_train, n_test, tree_text, oos_baseline)."""
     n = len(y)
     n_test = int(round(n * holdout_frac))
     n_test = max(1, min(n_test, n - 1))
     n_train = n - n_test
-    Xtr, Xte = Xv[:n_train], Xv[n_train:]
-    ytr, yte = y[:n_train], y[n_train:]
+    tr_idx = np.arange(0, n_train)
+    te_idx = np.arange(n_train, n)
+    Xtr, Xte = _apply_train_zscore(Xv, tr_idx, te_idx, raw_col_indices or [], sources)
+    ytr, yte = y[tr_idx], y[te_idx]
 
     tree = new_tree()
     tree.fit(Xtr, ytr)
@@ -406,7 +483,7 @@ def _mine_holdout(Xv, y, names, new_tree, holdout_frac):
     return candidates, n_train, n_test, tree_text, oos_baseline
 
 
-def _mine_kfold(Xv, y, names, new_tree, k_folds):
+def _mine_kfold(Xv, y, names, new_tree, k_folds, *, raw_col_indices=None, sources=None):
     """Anchored walk-forward (TimeSeriesSplit). Pools candidate rules across folds by predicate.
 
     Returns (candidates, n_train, n_test, tree_text, oos_baseline) where train/test counts are the
@@ -423,7 +500,7 @@ def _mine_kfold(Xv, y, names, new_tree, k_folds):
     last_train = last_test = 0
     oos_wins = oos_total = 0
     for tr_idx, te_idx in tscv.split(Xv):
-        Xtr, Xte = Xv[tr_idx], Xv[te_idx]
+        Xtr, Xte = _apply_train_zscore(Xv, tr_idx, te_idx, raw_col_indices or [], sources)
         ytr, yte = y[tr_idx], y[te_idx]
         last_train, last_test = len(tr_idx), len(te_idx)
         oos_wins += int(yte.sum())

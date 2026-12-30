@@ -72,21 +72,31 @@ def _entry_feature_array(strat_instance, var: str):
     return None
 
 
-def enrich_trades(trades: pd.DataFrame, strat_instance, variables) -> pd.DataFrame:
-    """Add ``Entry_<var>`` columns sampling each indicator's value at the trade's EntryBar.
+def enrich_trades(
+    trades: pd.DataFrame,
+    strat_instance,
+    variables,
+    *,
+    trade_on_close: bool = False,
+) -> pd.DataFrame:
+    """Add ``Entry_<var>`` columns sampling each indicator's value known at entry time.
 
-    Vectorised replacement of the original per-row list comprehension. Returns ``trades``.
+    In backtesting.py (default ``trade_on_close=False``), signals are evaluated at the close of
+    bar ``EntryBar - 1`` and filled at the open of ``EntryBar``. Sampling ``EntryBar - 1``
+    avoids 1-bar lookahead bias from bar ``EntryBar``'s future high/low/close. When
+    ``trade_on_close=True``, ``EntryBar`` itself is the signal bar.
     """
     if trades.empty or not variables:
         return trades
-    entry_bars = trades["EntryBar"].to_numpy()
+    entry_bars = trades["EntryBar"].to_numpy(dtype="int64")
+    sample_bars = entry_bars if trade_on_close else (entry_bars - 1)
     for var in variables:
         arr = _entry_feature_array(strat_instance, var)
         if arr is None:
             continue
-        vals = np.full(len(entry_bars), np.nan, dtype="float64")
-        valid = entry_bars < len(arr)
-        vals[valid] = np.asarray(arr, dtype="float64")[entry_bars[valid].astype(int)]
+        vals = np.full(len(sample_bars), np.nan, dtype="float64")
+        valid = (sample_bars >= 0) & (sample_bars < len(arr))
+        vals[valid] = np.asarray(arr, dtype="float64")[sample_bars[valid]]
         trades[f"Entry_{var}"] = vals
     return trades
 

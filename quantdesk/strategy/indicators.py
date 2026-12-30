@@ -57,8 +57,8 @@ INDICATOR_PARAM_SPECS: Dict[str, list] = {
     "ALMA": [("period", "int", 14, {"min": 1})],
     "RSI": [("period", "int", 14, {"min": 1})],
     "ATR": [("period", "int", 14, {"min": 1})],
-    "Linear Regression Slope": [("period", "int", 14, {"min": 1})],
-    "R-Squared": [("period", "int", 14, {"min": 1})],
+    "Linear Regression Slope": [("period", "int", 14, {"min": 2})],
+    "R-Squared": [("period", "int", 14, {"min": 2})],
     "ATR-Normalized Angle": [("period", "int", 14, {"min": 1})],
     "VWAP": [("period", "int", 14, {"min": 1})],
     "Hurst Exponent": [("period", "int", 100, {"min": 100, "help": "Needs >=100 points."})],
@@ -75,9 +75,9 @@ INDICATOR_PARAM_SPECS: Dict[str, list] = {
         ("std_dev", "float", 2.0, {"min": 0.1}),
     ],
     "MACD": [
-        ("fast", "int", 12, {}),
-        ("slow", "int", 26, {}),
-        ("sign", "int", 9, {}),
+        ("fast", "int", 12, {"min": 1}),
+        ("slow", "int", 26, {"min": 1}),
+        ("sign", "int", 9, {"min": 1}),
     ],
     "Supertrend": [
         ("period", "int", 7, {"min": 1}),
@@ -220,7 +220,7 @@ def emit_indicator(ind: dict, src_map: Dict[str, str]) -> str:
         src_map[f"{raw_name}_high"] = f"self.{name}_high"
         src_map[f"{raw_name}_low"] = f"self.{name}_low"
     elif t == "ATR":
-        code += f"        self.{name} = self.I(ta.volatility.average_true_range, pd.Series(self.data.High), pd.Series(self.data.Low), pd.Series(self.data.Close), self.{name}_period)\n"
+        code += f"        self.{name} = self.I(atr_safe, self.data.High, self.data.Low, self.data.Close, self.{name}_period)\n"
     elif t == "Linear Regression Slope":
         if USE_VECTORIZED:
             # SPEED: closed-form rolling OLS slope (proven equal to scipy.linregress slope).
@@ -244,14 +244,14 @@ def emit_indicator(ind: dict, src_map: Dict[str, str]) -> str:
             code += "            return linregress(np.arange(len(x))[mask], x[mask])[2]**2\n"
             code += f"        self.{name} = self.I(rolling_apply, get_r2, {src}, self.{name}_period)\n"
     elif t == "ATR-Normalized Angle":
-        code += f"        atr_{name} = ta.volatility.average_true_range(pd.Series(self.data.High), pd.Series(self.data.Low), pd.Series(self.data.Close), self.{name}_period)\n"
+        code += f"        atr_{name} = pd.Series(atr_safe(self.data.High, self.data.Low, self.data.Close, self.{name}_period))\n"
         code += f"        def calc_angle_{name}(price, atr, n):\n"
         code += "            diff = pd.Series(price).diff(n)\n"
-        code += "            norm = diff / atr.replace(0, np.nan)\n"
+        code += "            norm = diff / pd.Series(atr).replace(0, np.nan)\n"
         code += "            return np.arctan(norm) * (180 / np.pi)\n"
         code += f"        self.{name} = self.I(calc_angle_{name}, {src}, atr_{name}, self.{name}_period)\n"
     elif t == "Angle of Indicator":
-        code += f"        atr_{name} = ta.volatility.average_true_range(pd.Series(self.data.High), pd.Series(self.data.Low), pd.Series(self.data.Close), self.{name}_atr_period)\n"
+        code += f"        atr_{name} = pd.Series(atr_safe(self.data.High, self.data.Low, self.data.Close, self.{name}_atr_period))\n"
         code += f"        def calc_indangle_{name}(indicator_vals, atr_vals, n):\n"
         code += "            s = pd.Series(indicator_vals)\n"
         code += "            a = pd.Series(atr_vals)\n"
@@ -261,7 +261,10 @@ def emit_indicator(ind: dict, src_map: Dict[str, str]) -> str:
         code += f"        self.{name} = self.I(calc_indangle_{name}, {src}, atr_{name}, self.{name}_period)\n"
     elif t == "Supertrend":
         code += f"        def get_supertrend_{name}(high, low, close, length, multiplier):\n"
-        code += f"            df = pta.supertrend(pd.Series(high), pd.Series(low), pd.Series(close), length=int(length), multiplier=float(multiplier))\n"
+        code += "            df = pta.supertrend(pd.Series(high), pd.Series(low), pd.Series(close), length=int(length), multiplier=float(multiplier))\n"
+        code += "            if df is None or df.empty:\n"
+        code += "                n = len(close)\n"
+        code += "                return np.full(n, np.nan), np.full(n, np.nan)\n"
         code += "            return df.iloc[:, 0].values, df.iloc[:, 1].values\n"
         code += f"        st_res_{name} = self.I(get_supertrend_{name}, self.data.High, self.data.Low, self.data.Close, self.{name}_period, self.{name}_multiplier)\n"
         code += f"        self.{name}_trend = st_res_{name}[0]\n"
@@ -270,17 +273,24 @@ def emit_indicator(ind: dict, src_map: Dict[str, str]) -> str:
         src_map[f"{raw_name}_dir"] = f"self.{name}_dir"
     elif t == "Parabolic SAR":
         code += f"        def get_psar_{name}(high, low, close, af, max_af):\n"
-        code += f"            df = pta.psar(pd.Series(high), pd.Series(low), pd.Series(close), af=float(af), max_af=float(max_af))\n"
+        code += "            df = pta.psar(pd.Series(high), pd.Series(low), pd.Series(close), af=float(af), max_af=float(max_af))\n"
+        code += "            if df is None or df.empty:\n"
+        code += "                return np.full(len(close), np.nan)\n"
         code += "            return df.iloc[:,0].fillna(df.iloc[:,1]).values\n"
         code += f"        self.{name} = self.I(get_psar_{name}, self.data.High, self.data.Low, self.data.Close, self.{name}_af, self.{name}_max_af)\n"
     elif t == "ADX":
         code += f"        def get_adx_{name}(high, low, close, length):\n"
-        code += f"            df = pta.adx(pd.Series(high), pd.Series(low), pd.Series(close), length=int(length))\n"
+        code += "            df = pta.adx(pd.Series(high), pd.Series(low), pd.Series(close), length=int(length))\n"
+        code += "            if df is None or df.empty:\n"
+        code += "                return np.full(len(close), np.nan)\n"
         code += "            return df.iloc[:,0].values\n"
         code += f"        self.{name} = self.I(get_adx_{name}, self.data.High, self.data.Low, self.data.Close, self.{name}_period)\n"
     elif t == "Stochastic Oscillator":
         code += f"        def get_stoch_{name}(high, low, close, k, d):\n"
-        code += f"            df = pta.stoch(pd.Series(high), pd.Series(low), pd.Series(close), k=int(k), d=int(d))\n"
+        code += "            df = pta.stoch(pd.Series(high), pd.Series(low), pd.Series(close), k=int(k), d=int(d))\n"
+        code += "            if df is None or df.empty:\n"
+        code += "                n = len(close)\n"
+        code += "                return np.full(n, np.nan), np.full(n, np.nan)\n"
         code += "            return df.iloc[:,0].values, df.iloc[:,1].values\n"
         code += f"        stoch_res_{name} = self.I(get_stoch_{name}, self.data.High, self.data.Low, self.data.Close, self.{name}_k_period, self.{name}_d_period)\n"
         code += f"        self.{name}_k = stoch_res_{name}[0]\n"
@@ -290,11 +300,15 @@ def emit_indicator(ind: dict, src_map: Dict[str, str]) -> str:
     elif t == "VWAP":
         code += f"        def get_vwap_{name}(high, low, close, volume, index_arr):\n"
         code += "            idx = pd.to_datetime(index_arr)\n"
-        code += f"            return pta.vwap(pd.Series(high, index=idx), pd.Series(low, index=idx), pd.Series(close, index=idx), pd.Series(volume, index=idx)).values\n"
+        code += "            s = pta.vwap(pd.Series(high, index=idx), pd.Series(low, index=idx), pd.Series(close, index=idx), pd.Series(volume, index=idx))\n"
+        code += "            return np.full(len(close), np.nan) if s is None else s.values\n"
         code += f"        self.{name} = self.I(get_vwap_{name}, self.data.High, self.data.Low, self.data.Close, self.data.Volume, self.data.index)\n"
     elif t == "Keltner Channels":
         code += f"        def get_kc_{name}(high, low, close, length, scalar):\n"
-        code += f"            df = pta.kc(pd.Series(high), pd.Series(low), pd.Series(close), length=int(length), scalar=float(scalar))\n"
+        code += "            df = pta.kc(pd.Series(high), pd.Series(low), pd.Series(close), length=int(length), scalar=float(scalar))\n"
+        code += "            if df is None or df.empty:\n"
+        code += "                n = len(close)\n"
+        code += "                return np.full(n, np.nan), np.full(n, np.nan), np.full(n, np.nan)\n"
         code += "            return df.iloc[:,2].values, df.iloc[:,1].values, df.iloc[:,0].values\n"
         code += f"        kc_res_{name} = self.I(get_kc_{name}, self.data.High, self.data.Low, self.data.Close, self.{name}_period, self.{name}_multiplier)\n"
         code += f"        self.{name}_upper = kc_res_{name}[0]\n"
@@ -305,7 +319,10 @@ def emit_indicator(ind: dict, src_map: Dict[str, str]) -> str:
         src_map[f"{raw_name}_lower"] = f"self.{name}_lower"
     elif t == "Donchian Channels":
         code += f"        def get_donchian_{name}(high, low, length):\n"
-        code += f"            df = pta.donchian(pd.Series(high), pd.Series(low), lower_length=int(length), upper_length=int(length))\n"
+        code += "            df = pta.donchian(pd.Series(high), pd.Series(low), lower_length=int(length), upper_length=int(length))\n"
+        code += "            if df is None or df.empty:\n"
+        code += "                n = len(high)\n"
+        code += "                return np.full(n, np.nan), np.full(n, np.nan), np.full(n, np.nan)\n"
         code += "            return df.iloc[:,2].values, df.iloc[:,1].values, df.iloc[:,0].values\n"
         code += f"        don_res_{name} = self.I(get_donchian_{name}, self.data.High, self.data.Low, self.{name}_period)\n"
         code += f"        self.{name}_upper = don_res_{name}[0]\n"
@@ -427,6 +444,9 @@ def emit_indicator(ind: dict, src_map: Dict[str, str]) -> str:
 def lr_slope_vec(series, window: int) -> np.ndarray:
     """Rolling OLS slope over a fixed window (closed-form; matches scipy.linregress slope)."""
     x = pd.Series(series, dtype="float64")
+    window = int(window)
+    if window < 2:
+        return np.full(len(x), np.nan, dtype="float64")
     t = np.arange(window)
     t_mean = t.mean()
     denom = ((t - t_mean) ** 2).sum()
@@ -447,6 +467,9 @@ def lr_slope_vec(series, window: int) -> np.ndarray:
 def r2_vec(series, window: int) -> np.ndarray:
     """Rolling R^2 of an OLS fit vs a time index (matches scipy.linregress rvalue**2)."""
     x = pd.Series(series, dtype="float64")
+    window = int(window)
+    if window < 2:
+        return np.full(len(x), np.nan, dtype="float64")
 
     def _r2(win):
         mask = ~np.isnan(win)
@@ -485,10 +508,20 @@ def _ema(series, n):
 
 
 def _atr(high, low, close, m):
+    m = int(m)
+    c = pd.Series(close, dtype="float64")
+    # ta.average_true_range indexes [period-1] and raises when len < period; len == period is valid.
+    if m < 1 or len(c) < m:
+        return pd.Series(np.full(len(c), np.nan, dtype="float64"), index=c.index)
     return ta.volatility.average_true_range(
         pd.Series(high, dtype="float64"), pd.Series(low, dtype="float64"),
-        pd.Series(close, dtype="float64"), int(m),
+        c, m,
     )
+
+
+def atr_safe(high, low, close, period: int) -> np.ndarray:
+    """Short-series-safe ATR returning all-NaN when len(close) < period."""
+    return _atr(high, low, close, period).values
 
 
 def ratio_to_sma_vec(series, n):
@@ -527,7 +560,7 @@ def pctile_rank_vec(series, N):
 def ret_n_vec(series, n):
     """n-bar return: x / x[t-n] - 1 (scale-free)."""
     s = pd.Series(series, dtype="float64")
-    return (s / s.shift(int(n)) - 1.0).values
+    return (s / s.shift(int(n)).replace(0, np.nan) - 1.0).values
 
 
 # --- v8.2 visual custom building blocks & safe formula evaluator ----------------------------
@@ -717,7 +750,10 @@ def _formula_call(fn_name: str, args: List[Any], env_arrs: Dict[str, np.ndarray]
             raise FormulaValidationError(f"{fn_name} expects at least 1 argument")
         if len(args) == 1:
             arr = np.asarray(args[0], dtype="float64")
-            return float(np.nanmin(arr)) if fn_name == "min" else float(np.nanmax(arr))
+            if arr.ndim == 0:
+                return float(arr)
+            s = pd.Series(arr, dtype="float64")
+            return (s.expanding().min() if fn_name == "min" else s.expanding().max()).to_numpy()
         acc = np.asarray(args[0], dtype="float64")
         ufunc = np.minimum if fn_name == "min" else np.maximum
         for extra in args[1:]:

@@ -18,6 +18,7 @@ import ta
 
 from quantdesk.strategy.indicators import (
     alma_vec,
+    atr_safe,
     compute_custom_formula,
     compute_pine_indicator,
     dist_from_ma_atr_vec,
@@ -59,7 +60,7 @@ def _namespace() -> dict:
     return {
         "Strategy": Strategy, "crossover": crossover, "ta": ta, "pd": pd, "np": np, "pta": pta,
         # vectorised indicator helpers referenced by generated code (speed, proven-equal)
-        "alma_vec": alma_vec, "lr_slope_vec": lr_slope_vec, "r2_vec": r2_vec,
+        "alma_vec": alma_vec, "atr_safe": atr_safe, "lr_slope_vec": lr_slope_vec, "r2_vec": r2_vec,
         # v7 normalized / cross-asset-comparable feature helpers
         "ratio_to_sma_vec": ratio_to_sma_vec, "dist_from_ma_atr_vec": dist_from_ma_atr_vec,
         "ma_slope_atr_vec": ma_slope_atr_vec, "zscore_vec": zscore_vec,
