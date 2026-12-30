@@ -1,6 +1,7 @@
 # --- secrets (NEVER commit) ---
 .env
 .env.*
+!.env.example
 *.key
 
 # --- databases / runtime data ---
@@ -12,6 +13,7 @@
 *.db-shm
 /data/
 /datalake/
+/userdata/
 /services/
 backups/
 plots/

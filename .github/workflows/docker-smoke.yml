@@ -1,0 +1,55 @@
+name: Docker smoke
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build-and-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build image
+        run: docker build -t quantdesk:ci .
+
+      - name: Start container with an empty volume
+        run: |
+          docker volume create quantdesk-ci-userdata
+          docker run -d --name quantdesk-ci \
+            -p 127.0.0.1:8501:8501 \
+            -v quantdesk-ci-userdata:/app/userdata \
+            quantdesk:ci
+
+      - name: Wait for health and check HTTP
+        run: |
+          for i in $(seq 1 40); do
+            status=$(docker inspect --format '{{.State.Health.Status}}' quantdesk-ci || true)
+            if [ "$status" = "healthy" ]; then
+              break
+            fi
+            sleep 3
+          done
+          docker inspect --format '{{.State.Health.Status}}' quantdesk-ci | grep -qx healthy
+          curl -fsS -o /dev/null -w "%{http_code}\n" http://127.0.0.1:8501/_stcore/health | grep -qx 200
+          curl -fsS -o /dev/null -w "%{http_code}\n" http://127.0.0.1:8501/ | grep -qx 200
+
+      - name: Confirm vendored charts and seed files
+        run: |
+          docker exec quantdesk-ci python -c "from pathlib import Path; p=Path('/app/quantdesk/viz/assets/openalgo-charts/dist/openalgo-charts.standalone.js'); assert p.is_file() and p.stat().st_size > 1000"
+          docker exec quantdesk-ci python -c "from pathlib import Path; assert any(Path('/app/userdata/strategies').glob('*.json'))"
+
+      - name: Saved .env keys load when host .env is copied from .env.example
+        run: |
+          docker rm -f quantdesk-ci
+          docker tag quantdesk:ci quantdesk:local
+          chmod +x docker/check_saved_env.sh
+          ./docker/check_saved_env.sh
+
+      - name: Logs on failure
+        if: failure()
+        run: |
+          docker logs quantdesk-ci || true
+          docker logs quantdesk-env-check || true
