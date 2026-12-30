@@ -2,16 +2,19 @@
 # HTTP basic auth. The Streamlit port is not published on the host.
 # Fill .env from .env.example before starting. Never expose this app
 # without authentication — it can hold broker tokens.
+# Default: pull the published image. To build on the VPS, add
+#   -f docker-compose.build.yml
+# after this file.
 
 services:
   quantdesk:
-    build: .
-    image: quantdesk:local
+    image: ${QUANTDESK_IMAGE:-ghcr.io/gauravrakhecha/quantdesk:latest}
+    pull_policy: ${QUANTDESK_PULL_POLICY:-missing}
     container_name: quantdesk
     expose:
       - "8501"
     volumes:
-      - quantdesk-userdata:/app/userdata
+      - ${QUANTDESK_HOST_DATA:-quantdesk-userdata}:/app/userdata
     env_file:
       - path: .env
         required: false

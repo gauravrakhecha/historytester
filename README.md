@@ -4,7 +4,9 @@ QuantDesk is a local Python research terminal for Indian equities, indices, futu
 
 QuantDesk owns research, data, backtesting, optimization, and the Streamlit UI. OpenAlgo owns broker login and order routing. QuantDesk does not import the OpenAlgo package. It talks to a local OpenAlgo server over HTTP `POST /api/v1`.
 
-**Start here:** [end-to-end walkthrough](docs/WALKTHROUGH.md) · [Docker desktop and VPS](docs/DOCKER.md) · [v10.4.0 release notes](docs/RELEASE_NOTES_v10_4.md) · [changelog](CHANGELOG.md)
+**Start here if you just want to use the app:** [5-minute beginner setup](docs/QUICKSTART_BEGINNER.md)
+
+**Also useful:** [end-to-end walkthrough](docs/WALKTHROUGH.md) · [Docker desktop and VPS](docs/DOCKER.md) · [v10.4.0 release notes](docs/RELEASE_NOTES_v10_4.md) · [changelog](CHANGELOG.md)
 
 ## Version on this branch
 
@@ -160,7 +162,7 @@ install.bat
 run.bat
 ```
 
-Docker (same image on a Windows desktop and a Linux VPS): [docs/DOCKER.md](docs/DOCKER.md). After Docker Desktop is installed, double-click `QuantDesk.bat` or run `./quantdesk.sh`.
+Beginner Docker setup (click icons, no commands): [docs/QUICKSTART_BEGINNER.md](docs/QUICKSTART_BEGINNER.md). Double-click `Install-QuantDesk.bat` on Windows or `Install-QuantDesk.command` on a Mac. Technical Docker notes: [docs/DOCKER.md](docs/DOCKER.md).
 
 Headless entry point after an editable install:
 
@@ -293,7 +295,8 @@ Third-party notices:
 ## More documents
 
 - [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md) — page-by-page use
-- [docs/DOCKER.md](docs/DOCKER.md) — Docker Desktop, Windows 1-click launch, and VPS deploy with HTTPS and auth
+- [docs/QUICKSTART_BEGINNER.md](docs/QUICKSTART_BEGINNER.md) — 5-minute setup for people who only use apps
+- [docs/DOCKER.md](docs/DOCKER.md) — Docker image, published GHCR package, and VPS deploy with HTTPS and auth
 - [docs/RELEASE_NOTES_v10_4.md](docs/RELEASE_NOTES_v10_4.md) — text for the v10.4.0 GitHub release
 - [docs/RELEASE_NOTES_v10_3.md](docs/RELEASE_NOTES_v10_3.md) — text for the v10.3.0 GitHub release
 - [docs/RELEASE_NOTES_v10_2.md](docs/RELEASE_NOTES_v10_2.md) — text for the v10.2.0 GitHub release

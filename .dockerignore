@@ -52,9 +52,14 @@ progress.json
 
 # Launch helpers and docs are not required inside the image
 *.bat
+*.ps1
+*.command
 *.sh
 docs/
 .github/
+windows/
+macos/
+assets/
 
 # OS
 .DS_Store
