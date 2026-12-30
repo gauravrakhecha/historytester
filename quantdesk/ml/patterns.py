@@ -184,6 +184,17 @@ def _apply_train_zscore(
     return Xtr, Xte
 
 
+def _to_utc_sort_key(value):
+    """Convert one timestamp to UTC. Naive values are exchange-local IST, not UTC."""
+    ts = pd.to_datetime(value, errors="coerce")
+    if pd.isna(ts):
+        return pd.NaT
+    ts = pd.Timestamp(ts)
+    if ts.tzinfo is None:
+        ts = ts.tz_localize("Asia/Kolkata")
+    return ts.tz_convert("UTC")
+
+
 def _sort_by_time_safe(work: pd.DataFrame, time_col: str) -> pd.DataFrame:
     """Sort by ``time_col`` safely even when pooled datasets mix tz-aware and tz-naive timestamps."""
     if time_col not in work.columns:
@@ -191,7 +202,8 @@ def _sort_by_time_safe(work: pd.DataFrame, time_col: str) -> pd.DataFrame:
     try:
         return work.sort_values(time_col, kind="stable")
     except TypeError:
-        key = pd.to_datetime(work[time_col], utc=True, errors="coerce")
+        # Naive QuantDesk timestamps are IST wall-clock; localize before UTC conversion.
+        key = work[time_col].map(_to_utc_sort_key)
         order = key.argsort(kind="mergesort")
         return work.iloc[order]
 

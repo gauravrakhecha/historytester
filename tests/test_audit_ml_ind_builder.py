@@ -16,7 +16,7 @@ from scipy.stats import linregress
 from streamlit.testing.v1 import AppTest
 
 from quantdesk.backtest.metrics import enrich_trades
-from quantdesk.ml.patterns import mine_patterns
+from quantdesk.ml.patterns import _sort_by_time_safe, mine_patterns
 from quantdesk.strategy.codegen import build_strategy_code
 from quantdesk.strategy.compiler import compile_strategy
 from quantdesk.strategy.indicators import (
@@ -107,6 +107,35 @@ def test_indicator_param_bounds_and_zero_guards():
     assert np.isnan(lr_slope_vec(s, 1)).all()
     assert np.isnan(r2_vec(s, 1)).all()
     assert np.isnan(atr_safe(s + 1, s, s, 14)).all()
+
+
+@pytest.mark.parametrize("period", [1, 2, 7, 14])
+def test_atr_safe_matches_ta_when_len_equals_period(period: int):
+    """ta ATR is valid at len == period; the short-data guard must be len < period, not <=."""
+    n = period
+    close = np.linspace(100.0, 100.0 + n, n)
+    high = close + 1.0
+    low = close - 1.0
+    expected = ta.volatility.average_true_range(
+        pd.Series(high, dtype="float64"),
+        pd.Series(low, dtype="float64"),
+        pd.Series(close, dtype="float64"),
+        period,
+    ).to_numpy(dtype="float64")
+    got = atr_safe(high, low, close, period)
+    np.testing.assert_allclose(got, expected, equal_nan=True)
+    assert np.isfinite(got[-1])
+
+    short_n = period - 1
+    if short_n == 0:
+        short_high = short_low = short_close = np.array([], dtype="float64")
+    else:
+        short_close = np.linspace(100.0, 100.0 + short_n, short_n)
+        short_high = short_close + 1.0
+        short_low = short_close - 1.0
+    short = atr_safe(short_high, short_low, short_close, period)
+    assert len(short) == short_n
+    assert np.isnan(short).all()
 
 
 def test_custom_formula_single_arg_min_max_is_causal():
@@ -250,6 +279,21 @@ def test_mine_patterns_handles_inf_and_mixed_tz_entry_times():
     ], ignore_index=True)
     out = mine_patterns(df, ["z"], "Win (Return > 0)", min_trades=20)
     assert out["error"] is None
+
+
+def test_sort_by_time_safe_treats_naive_timestamps_as_ist():
+    """Naive IST 09:15 must sort before aware 10:00 IST; treating naive as UTC would reverse that."""
+    df = pd.DataFrame(
+        {
+            "EntryTime": [
+                pd.Timestamp("2024-01-02 10:00:00", tz="Asia/Kolkata"),
+                pd.Timestamp("2024-01-02 09:15:00"),  # naive exchange-local IST
+            ],
+            "label": ["aware_later", "naive_earlier"],
+        }
+    )
+    out = _sort_by_time_safe(df, "EntryTime")
+    assert list(out["label"]) == ["naive_earlier", "aware_later"]
 
 
 # ============================================================================

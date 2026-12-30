@@ -510,7 +510,8 @@ def _ema(series, n):
 def _atr(high, low, close, m):
     m = int(m)
     c = pd.Series(close, dtype="float64")
-    if m < 1 or len(c) <= m:
+    # ta.average_true_range indexes [period-1] and raises when len < period; len == period is valid.
+    if m < 1 or len(c) < m:
         return pd.Series(np.full(len(c), np.nan, dtype="float64"), index=c.index)
     return ta.volatility.average_true_range(
         pd.Series(high, dtype="float64"), pd.Series(low, dtype="float64"),
@@ -519,7 +520,7 @@ def _atr(high, low, close, m):
 
 
 def atr_safe(high, low, close, period: int) -> np.ndarray:
-    """Short-series-safe ATR returning all-NaN when len(close) <= period."""
+    """Short-series-safe ATR returning all-NaN when len(close) < period."""
     return _atr(high, low, close, period).values
 
 
