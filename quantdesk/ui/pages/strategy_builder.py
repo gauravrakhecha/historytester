@@ -628,10 +628,18 @@ def _render_indicator_library() -> None:
                 if st.button("📥 Add Preset to Strategy", width="stretch"):
                     try:
                         preset_data = presets.load_indicator_preset(sel_preset)
-                        existing_names = [x["name"] for x in st.session_state["indicators"]]
+                        existing_names = {x["name"] for x in st.session_state["indicators"]}
+                        existing_safe = {safe_name(n) for n in existing_names}
                         for pind in preset_data.get("indicators", []):
-                            if pind["name"] in existing_names:
-                                pind["name"] = f"{pind['name']}_{len(existing_names)+1}"
+                            base_name = pind["name"]
+                            cand = base_name
+                            suffix = 2
+                            while cand in existing_names or safe_name(cand) in existing_safe:
+                                cand = f"{base_name}_{suffix}"
+                                suffix += 1
+                            pind["name"] = cand
+                            existing_names.add(cand)
+                            existing_safe.add(safe_name(cand))
                             st.session_state["indicators"].append(pind)
                         st.success(f"Added {len(preset_data.get('indicators', []))} indicators from '{sel_preset}'")
                         st.rerun()

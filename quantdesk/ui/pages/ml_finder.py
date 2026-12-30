@@ -118,6 +118,11 @@ def render(ctx):
             batch_folder = st.text_input("Folder containing multiple datasets (Parquet/CSV)", value=ctx.default_parquet_dir)
             if batch_folder and os.path.exists(batch_folder):
                 files_to_process = batch_mod.find_data_files(batch_folder)
+                if not files_to_process:
+                    st.warning(
+                        f"No Parquet/CSV datasets found in `{batch_folder}`. "
+                        "Choose a folder containing downloaded data files."
+                    )
             elif batch_folder:
                 st.error(
                     f"Bulk folder does not exist: `{batch_folder}`. "
@@ -173,68 +178,82 @@ def render(ctx):
             )
     k_folds = 5 if validation.startswith("Walk-forward") else 0
 
+    dataset_label = files_to_process[0] if (ml_mode == "Single Dataset" and files_to_process) else (
+        batch_folder if ml_mode != "Single Dataset" else "Bulk"
+    )
+    context_key = (code, ml_mode, tuple(files_to_process))
+
     if files_to_process and st.button("🔍 Mine Strategy for AI Patterns", width="stretch", type="primary"):
-        existing_files = [f for f in files_to_process if f and os.path.isfile(f)]
-        if not existing_files:
-            st.error(
-                "None of the selected dataset file(s) exist on disk. "
-                "Run **Data Management -> Start Recovery Scan** or re-download the data."
-            )
+        if not selected_features:
+            st.error("Select at least one indicator/feature to feed the AI.")
         else:
-            missing_count = len(files_to_process) - len(existing_files)
-            if missing_count > 0:
-                st.warning(f"Skipping {missing_count} missing dataset file(s) not found on disk.")
-            with st.spinner("Running deep backtest and extracting indicator features (multi-core)..."):
-                try:
-                    params = settings_repo.backtest_params()
-                    all_trades = batch_mod.extract_trades(
-                        existing_files, code, params["initial_capital"], params["total_commission"],
-                        params["margin"], selected_features,
-                    )
-                    if not all_trades:
-                        st.error("No trades executed across any datasets.")
-                    else:
-                        trades_df = pd.concat(all_trades, ignore_index=True)
-                        result = mine_patterns(
-                            trades_df, selected_features, target_metric, int(min_trades_filter),
-                            raw_features=sel_raw, k_folds=k_folds, sample_floor=int(sample_floor),
+            existing_files = [f for f in files_to_process if f and os.path.isfile(f)]
+            if not existing_files:
+                st.error(
+                    "None of the selected dataset file(s) exist on disk. "
+                    "Run **Data Management -> Start Recovery Scan** or re-download the data."
+                )
+            else:
+                missing_count = len(files_to_process) - len(existing_files)
+                if missing_count > 0:
+                    st.warning(f"Skipping {missing_count} missing dataset file(s) not found on disk.")
+                with st.spinner("Running deep backtest and extracting indicator features (multi-core)..."):
+                    try:
+                        params = settings_repo.backtest_params()
+                        all_trades = batch_mod.extract_trades(
+                            existing_files, code, params["initial_capital"], params["total_commission"],
+                            params["margin"], selected_features,
                         )
-                        if result["error"]:
-                            st.error(result["error"])
+                        if not all_trades:
+                            st.error("No trades executed across any datasets.")
                         else:
-                            st.session_state[_ML_RESULT_KEY] = {
-                                "result": result,
-                                "target_metric": target_metric,
-                                "n_trades": int(len(trades_df)),
-                            }
-                            if result["rules"]:
-                                st.session_state["last_ml_rules"] = result["rules"]
-                                st.session_state["last_ml_target"] = target_metric
+                            trades_df = pd.concat(all_trades, ignore_index=True)
+                            result = mine_patterns(
+                                trades_df, selected_features, target_metric, int(min_trades_filter),
+                                raw_features=sel_raw, k_folds=k_folds, sample_floor=int(sample_floor),
+                            )
+                            if result["error"]:
+                                st.error(result["error"])
                             else:
-                                st.session_state["last_ml_rules"] = None
-                except Exception as e:
-                    st.error(f"Error during ML analysis: {e}")
-                    st.code(traceback.format_exc(), language="text")
+                                st.session_state[_ML_RESULT_KEY] = {
+                                    "result": result,
+                                    "target_metric": target_metric,
+                                    "n_trades": int(len(trades_df)),
+                                    "context_key": context_key,
+                                    "dataset_path": dataset_label,
+                                }
+                                if result["rules"]:
+                                    st.session_state["last_ml_rules"] = result["rules"]
+                                    st.session_state["last_ml_target"] = target_metric
+                                    st.session_state["last_ml_dataset"] = dataset_label
+                                else:
+                                    st.session_state["last_ml_rules"] = None
+                    except Exception as e:
+                        st.error(f"Error during ML analysis: {e}")
+                        st.code(traceback.format_exc(), language="text")
+
+    if st.session_state.get("_ml_saved_msg"):
+        st.success(st.session_state.pop("_ml_saved_msg"))
 
     payload = st.session_state.get(_ML_RESULT_KEY)
-    if payload:
+    if payload and (payload.get("context_key") is None or payload.get("context_key") == context_key):
         _render_mining_results(payload)
-
-    if st.session_state.get("last_ml_rules"):
-        st.divider()
-        if st.button("💾 Save Validated Patterns to Database"):
-            try:
-                with connect() as conn:
-                    strat_label = st.session_state.get("strategy_label", "Custom")
-                    for r in st.session_state["last_ml_rules"]:
-                        conn.execute(
-                            """INSERT INTO ml_patterns
-                               (strategy_name, target_metric, dataset_path, pattern_rules, win_rate, samples)
-                               VALUES (?, ?, ?, ?, ?, ?)""",
-                            (strat_label, st.session_state["last_ml_target"], "Bulk", r["rule"], r["prob"], r["samples"]),
-                        )
-                st.success("Patterns saved successfully!")
-                st.session_state["last_ml_rules"] = None
-                st.rerun()
-            except Exception as e:
-                st.error(f"Failed to save patterns: {e}")
+        if st.session_state.get("last_ml_rules"):
+            st.divider()
+            if st.button("💾 Save Validated Patterns to Database"):
+                try:
+                    with connect() as conn:
+                        strat_label = st.session_state.get("strategy_label", "Custom")
+                        ds_path = st.session_state.get("last_ml_dataset") or payload.get("dataset_path") or "Bulk"
+                        for r in st.session_state["last_ml_rules"]:
+                            conn.execute(
+                                """INSERT INTO ml_patterns
+                                   (strategy_name, target_metric, dataset_path, pattern_rules, win_rate, samples)
+                                   VALUES (?, ?, ?, ?, ?, ?)""",
+                                (strat_label, st.session_state["last_ml_target"], ds_path, r["rule"], r["prob"], r["samples"]),
+                            )
+                    st.session_state["_ml_saved_msg"] = "Patterns saved successfully!"
+                    st.session_state["last_ml_rules"] = None
+                    st.rerun()
+                except Exception as e:
+                    st.error(f"Failed to save patterns: {e}")

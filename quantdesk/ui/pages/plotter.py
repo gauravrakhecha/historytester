@@ -7,6 +7,7 @@ import traceback
 import streamlit as st
 import streamlit.components.v1 as components
 
+from quantdesk.core import settings_repo
 from quantdesk.core.db import get_download_history
 from quantdesk.data.loader import load_indexed
 from quantdesk.strategy.compiler import compile_strategy
@@ -70,7 +71,15 @@ def render(ctx):
                 df = load_indexed(selected_file)
 
                 strategy_class = compile_strategy(code)
-                bt = Backtest(df, strategy_class, cash=100000, finalize_trades=True)
+                bp = settings_repo.backtest_params()
+                bt = Backtest(
+                    df,
+                    strategy_class,
+                    cash=float(bp["initial_capital"]),
+                    commission=float(bp["total_commission"]),
+                    margin=float(bp["margin"]),
+                    finalize_trades=True,
+                )
                 stats = bt.run()
                 strat_instance = stats["_strategy"]
 
@@ -89,22 +98,27 @@ def render(ctx):
                 out_df["Buy_Signal"] = 0
                 out_df["Sell_Signal"] = 0
                 if not trades.empty:
+                    buy_col = out_df.columns.get_loc("Buy_Signal")
+                    sell_col = out_df.columns.get_loc("Sell_Signal")
                     for _, t in trades.iterrows():
-                        if t["EntryBar"] < len(out_df):
-                            out_df.iloc[t["EntryBar"], out_df.columns.get_loc("Buy_Signal")] = 1
-                        if t["ExitBar"] < len(out_df):
-                            out_df.iloc[t["ExitBar"], out_df.columns.get_loc("Sell_Signal")] = 1
+                        is_short = float(t.get("Size", 1)) < 0
+                        eb = int(t["EntryBar"])
+                        xb = int(t["ExitBar"])
+                        if 0 <= eb < len(out_df):
+                            out_df.iloc[eb, sell_col if is_short else buy_col] = 1
+                        if 0 <= xb < len(out_df):
+                            out_df.iloc[xb, buy_col if is_short else sell_col] = 1
 
                 for col in out_df.select_dtypes(include=["float"]).columns:
                     out_df[col] = out_df[col].round(3)
 
                 st.session_state["plotter_sheet"] = {
                     "file": selected_file,
+                    "code": code,
                     "out_df": out_df,
                     "trades": trades,
                     "indicators": indicators,
                     "indicator_names": indicator_names,
-                    "chart_engine": chart_engine,
                 }
             except Exception as e:
                 st.session_state.pop("plotter_sheet", None)
@@ -112,13 +126,12 @@ def render(ctx):
                 st.code(traceback.format_exc(), language="text")
 
     sheet = st.session_state.get("plotter_sheet")
-    if not sheet or sheet.get("file") != selected_file:
+    if not sheet or sheet.get("file") != selected_file or (sheet.get("code") is not None and sheet.get("code") != code):
         return
     out_df = sheet["out_df"]
     trades = sheet["trades"]
     indicators = sheet["indicators"]
     indicator_names = sheet["indicator_names"]
-    chart_engine = sheet.get("chart_engine") or chart_engine
     st.success(f"Signal sheet generated: {len(out_df)} rows, {len(indicator_names)} indicators, {len(trades)} trades found.")
     mc1, mc2, mc3 = st.columns(3)
     mc1.metric("Total Bars", len(out_df))

@@ -211,7 +211,7 @@ def build_strategy_code(cfg: StrategyConfig) -> str:
         code += emit_indicator(ind, src_map)
 
     if use_atr_stop:  # ATR series for the volatility stop / ATR-risk sizing (v7.1 Task 3 pt.2)
-        code += f"        self._risk_atr = self.I(ta.volatility.average_true_range, pd.Series(self.data.High), pd.Series(self.data.Low), pd.Series(self.data.Close), {atr_period})\n"
+        code += f"        self._risk_atr = self.I(atr_safe, self.data.High, self.data.Low, self.data.Close, {atr_period})\n"
 
     if rm_mode == "Trailing Stop Loss (%)" or has_zones:
         code += "        self._highest_since_entry = 0\n"
@@ -346,13 +346,15 @@ def build_strategy_code(cfg: StrategyConfig) -> str:
     if pos_size_type == "Risk % of Equity per Trade":
         if use_atr_stop:  # size from the ATR-derived stop distance (mult × ATR)
             code += f"        _rq = atr_risk_qty(self.equity, {risk_pct}, self._risk_atr[-1], {atr_stop_mult}, self.lot_size)\n"
-            code += f"        _cap = max(self.lot_size, int((self.equity * {deploy_frac}) // self.data.Close[-1]))\n"
+            code += f"        _raw_cap = int((self.equity * {deploy_frac}) // self.data.Close[-1])\n"
+            code += "        _cap = max(self.lot_size, _raw_cap - (_raw_cap % self.lot_size))\n"
             code += "        _trade_size = max(self.lot_size, min(_rq, _cap))\n"
         elif sl_pct > 0:  # the static % stop gives the per-unit risk (stop distance)
             code += f"        _stop_dist = self.data.Close[-1] * {sl_pct / 100.0}\n"
             code += f"        _rq = risk_pct_qty(self.equity, {risk_pct}, _stop_dist, self.lot_size)\n"
             # cap to what equity can actually afford (tight stops otherwise size beyond capital)
-            code += f"        _cap = max(self.lot_size, int((self.equity * {deploy_frac}) // self.data.Close[-1]))\n"
+            code += f"        _raw_cap = int((self.equity * {deploy_frac}) // self.data.Close[-1])\n"
+            code += "        _cap = max(self.lot_size, _raw_cap - (_raw_cap % self.lot_size))\n"
             code += "        _trade_size = max(self.lot_size, min(_rq, _cap))\n"
         else:  # no stop distance available -> fall back to a fixed notional
             code += f"        _trade_size = fixed_value_qty({fixed_pos_value or 50000.0}, self.data.Close[-1], self.lot_size)\n"
@@ -475,7 +477,7 @@ def build_strategy_code(cfg: StrategyConfig) -> str:
             code += "                self._highest_since_entry = max(getattr(self, '_highest_since_entry', self.data.Close[-1]), self.data.High[-1])\n"
             if has_zones:
                 code += f"            _eff_trail = {trail_pct / 100} if '{rm_mode}' == 'Trailing Stop Loss (%)' else 0\n"
-                code += "            if getattr(self, '_zone_tight_sl', 0) > 0: _eff_trail = max(_eff_trail, self._zone_tight_sl / 100)\n"
+                code += "            if getattr(self, '_zone_tight_sl', 0) > 0: _eff_trail = min(_eff_trail, self._zone_tight_sl / 100) if _eff_trail > 0 else (self._zone_tight_sl / 100)\n"
                 code += "            if _eff_trail > 0:\n"
                 code += "                trail_stop = self._highest_since_entry * (1 - _eff_trail)\n"
                 code += "                if self.data.Low[-1] <= trail_stop: self.position.close()\n"
@@ -494,7 +496,7 @@ def build_strategy_code(cfg: StrategyConfig) -> str:
             code += "                self._lowest_since_entry = min(getattr(self, '_lowest_since_entry', self.data.Close[-1]), self.data.Low[-1])\n"
             if has_zones:
                 code += f"            _eff_trail = {trail_pct / 100} if '{rm_mode}' == 'Trailing Stop Loss (%)' else 0\n"
-                code += "            if getattr(self, '_zone_tight_sl', 0) > 0: _eff_trail = max(_eff_trail, self._zone_tight_sl / 100)\n"
+                code += "            if getattr(self, '_zone_tight_sl', 0) > 0: _eff_trail = min(_eff_trail, self._zone_tight_sl / 100) if _eff_trail > 0 else (self._zone_tight_sl / 100)\n"
                 code += "            if _eff_trail > 0:\n"
                 code += "                trail_stop = self._lowest_since_entry * (1 + _eff_trail)\n"
                 code += "                if self.data.High[-1] >= trail_stop: self.position.close()\n"
