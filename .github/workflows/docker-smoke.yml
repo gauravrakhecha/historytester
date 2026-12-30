@@ -41,7 +41,7 @@ jobs:
           docker exec quantdesk-ci python -c "from pathlib import Path; p=Path('/app/quantdesk/viz/assets/openalgo-charts/dist/openalgo-charts.standalone.js'); assert p.is_file() and p.stat().st_size > 1000"
           docker exec quantdesk-ci python -c "from pathlib import Path; assert any(Path('/app/userdata/strategies').glob('*.json'))"
 
-      - name: vectorbt import and vector sweep backend
+      - name: vectorbt import, sweep backend, and NumPy parity
         run: |
           docker exec quantdesk-ci python -c "import vectorbt; print(vectorbt.__version__)"
           docker cp docker/smoke_vectorbt.py quantdesk-ci:/tmp/smoke_vectorbt.py

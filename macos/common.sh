@@ -56,17 +56,19 @@ EOF
 
 qd_port_free() {
   local port="$1"
-  python3 - "$port" <<'PY'
-import socket, sys
-port = int(sys.argv[1])
-s = socket.socket()
-try:
-    s.bind(("127.0.0.1", port))
-except OSError:
-    sys.exit(1)
-finally:
-    s.close()
-PY
+  if command -v lsof >/dev/null 2>&1; then
+    if lsof -nP -iTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1; then
+      return 1
+    fi
+    return 0
+  fi
+  if command -v nc >/dev/null 2>&1; then
+    if nc -z 127.0.0.1 "$port" >/dev/null 2>&1; then
+      return 1
+    fi
+    return 0
+  fi
+  return 0
 }
 
 qd_own_port() {
@@ -136,7 +138,44 @@ qd_compose() {
   qd_load_env
   export QUANTDESK_PORT QUANTDESK_HOST_DATA QUANTDESK_IMAGE
   qd_log "docker compose $*"
-  (cd "$(qd_home)" && docker compose --env-file "$(qd_compose_env)" "$@")
+  local output
+  if ! output="$(cd "$(qd_home)" && docker compose --env-file "$(qd_compose_env)" "$@" 2>&1)"; then
+    qd_log "$output"
+    return 1
+  fi
+  printf '%s\n' "$output"
+}
+
+qd_pull() {
+  if ! qd_compose pull; then
+    qd_fail "QuantDesk could not download the app." "Check that the internet is working, then try again. If this is the first install, the download may not be public yet. Ask the person who shared QuantDesk to make the download public, or try again later."
+  fi
+}
+
+qd_migrate_volume() {
+  local data marker vol
+  data="$(qd_data)"
+  marker="$(qd_home)/migrated-from-volume.txt"
+  if [ -f "$marker" ]; then
+    qd_log "Named-volume migration already done."
+    return 0
+  fi
+  if [ -d "$data" ] && [ -n "$(ls -A "$data" 2>/dev/null || true)" ]; then
+    qd_log "Visible data folder already has files; skipping volume copy."
+    return 0
+  fi
+  vol="$(docker volume ls --format '{{.Name}}' | grep -E '(^|_)quantdesk-userdata$' | head -n 1 || true)"
+  if [ -z "$vol" ]; then
+    qd_log "No earlier QuantDesk data volume was found."
+    return 0
+  fi
+  echo "Found saved work from an earlier QuantDesk install. Copying it into your QuantDesk data folder..."
+  qd_log "Migrating volume ${vol} to ${data}"
+  mkdir -p "$data"
+  docker run --rm -v "${vol}:/from" -v "${data}:/to" alpine sh -c "cp -a /from/. /to/"
+  echo "Copied from Docker volume ${vol}. The original volume was kept." > "$marker"
+  echo "Your earlier QuantDesk data is now in ${data}"
+  echo "The old storage was kept and was not deleted."
 }
 
 qd_wait_healthy() {

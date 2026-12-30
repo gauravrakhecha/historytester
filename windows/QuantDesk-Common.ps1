@@ -104,7 +104,8 @@ function Write-QuantDeskComposeEnv {
         "QUANTDESK_HOST_DATA=$($Map.QUANTDESK_HOST_DATA)",
         "QUANTDESK_IMAGE=$($Map.QUANTDESK_IMAGE)"
     )
-    Set-Content -Path (Get-QuantDeskComposeEnvPath) -Value $lines -Encoding ASCII
+    $utf8 = New-Object System.Text.UTF8Encoding $false
+    [System.IO.File]::WriteAllLines((Get-QuantDeskComposeEnvPath), $lines, $utf8)
 }
 
 function Test-QuantDeskPortFree {
@@ -215,13 +216,79 @@ function Invoke-QuantDeskCompose {
     Write-QuantDeskLog ("docker compose " + ($ComposeArgs -join " "))
     Push-Location $homeDir
     try {
-        & docker compose --env-file (Get-QuantDeskComposeEnvPath) @ComposeArgs
+        $output = & docker compose --env-file (Get-QuantDeskComposeEnvPath) @ComposeArgs 2>&1
+        $text = ($output | Out-String)
+        if ($text.Trim()) { Write-QuantDeskLog $text.Trim() }
         if ($LASTEXITCODE -ne 0) {
-            throw "docker compose failed with exit code $LASTEXITCODE"
+            throw "docker compose failed with exit code $LASTEXITCODE. $text"
         }
+        return $text
     } finally {
         Pop-Location
     }
+}
+
+function Invoke-QuantDeskPull {
+    try {
+        Invoke-QuantDeskCompose -ComposeArgs @("pull") | Out-Null
+    } catch {
+        Write-QuantDeskLog "Pull failed: $($_.Exception.Message)"
+        Stop-QuantDeskWithHelp -Problem "QuantDesk could not download the app." -WhatToDo "Check that the internet is working, then try again. If this is the first install, the download may not be public yet. Ask the person who shared QuantDesk to make the download public, or try again later."
+    }
+}
+
+function Wait-QuantDeskKey {
+    Write-Host ""
+    Write-Host "Press any key to close..."
+    try {
+        $null = $Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyDown")
+    } catch {
+        try { [void](Read-Host "Press Enter to close") } catch {}
+    }
+}
+
+function Get-QuantDeskDesktopDir {
+    return [Environment]::GetFolderPath("Desktop")
+}
+
+function Import-QuantDeskNamedVolume {
+    $dataDir = Get-QuantDeskDataDir
+    $marker = Join-Path (Get-QuantDeskHome) "migrated-from-volume.txt"
+    if (Test-Path $marker) {
+        Write-QuantDeskLog "Named-volume migration already done."
+        return
+    }
+    $existing = @()
+    if (Test-Path $dataDir) {
+        $existing = @(Get-ChildItem -Force -Path $dataDir -ErrorAction SilentlyContinue)
+    }
+    if ($existing.Count -gt 0) {
+        Write-QuantDeskLog "Visible data folder already has files; skipping volume copy."
+        return
+    }
+    $volumes = @()
+    try {
+        $volumes = @(& docker volume ls --format "{{.Name}}" 2>$null)
+    } catch {
+        Write-QuantDeskLog "Could not list Docker volumes: $($_.Exception.Message)"
+        return
+    }
+    $match = $volumes | Where-Object { $_ -eq "quantdesk-userdata" -or $_ -like "*quantdesk-userdata" } | Select-Object -First 1
+    if (-not $match) {
+        Write-QuantDeskLog "No earlier QuantDesk data volume was found."
+        return
+    }
+    Write-Host "Found saved work from an earlier QuantDesk install. Copying it into your QuantDesk data folder..."
+    Write-QuantDeskLog "Migrating volume $match to $dataDir"
+    New-Item -ItemType Directory -Path $dataDir -Force | Out-Null
+    $unixData = ($dataDir -replace "\\", "/")
+    & docker run --rm -v "${match}:/from" -v "${unixData}:/to" alpine sh -c "cp -a /from/. /to/"
+    if ($LASTEXITCODE -ne 0) {
+        Stop-QuantDeskWithHelp -Problem "QuantDesk found earlier saved work but could not copy it." -WhatToDo "Leave Docker Desktop running and run Install QuantDesk again. Your earlier data was not deleted."
+    }
+    Set-Content -Path $marker -Value "Copied from Docker volume $match. The original volume was kept." -Encoding UTF8
+    Write-Host "Your earlier QuantDesk data is now in $dataDir"
+    Write-Host "The old storage was kept and was not deleted."
 }
 
 function Wait-QuantDeskHealthy {

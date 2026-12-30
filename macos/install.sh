@@ -77,16 +77,20 @@ QUANTDESK_IMAGE="ghcr.io/gauravrakhecha/quantdesk:latest"
 qd_write_env
 echo "Your QuantDesk files are in $(qd_home)"
 echo "Your saved work will be in $(qd_data)"
+qd_migrate_volume
 
 echo
 echo "Step 5. Downloading QuantDesk"
 echo "This can take several minutes the first time. Please leave this window open."
-qd_compose pull
+qd_pull
 echo "Download finished."
 
 echo
 echo "Step 6. Creating desktop icons"
 DESKTOP="${HOME}/Desktop"
+if [ ! -d "$DESKTOP" ]; then
+  DESKTOP="${HOME}/Desktop"
+fi
 make_command() {
   local name="$1"
   local script="$2"

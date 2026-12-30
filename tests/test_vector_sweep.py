@@ -165,6 +165,19 @@ def test_vectorbt_backend_or_forced_fallback(monkeypatch):
         assert result.backend == "vectorbt"
         assert not result.leaderboard.empty
         assert (result.leaderboard["backend"] == "vectorbt").all()
+        numpy_result = run_parameter_sweep(
+            data,
+            SweepConfig(
+                strategy="ema_crossover",
+                param_grid={"fast": [8], "slow": [21]},
+                sl_pct=0.02,
+                tgt_pct=0.04,
+                backend="numpy-vectorized",
+            ),
+        )
+        assert int(result.leaderboard.iloc[0]["trade_count"]) == int(numpy_result.leaderboard.iloc[0]["trade_count"])
+        for col in ("sharpe", "cagr", "max_drawdown", "end_equity", "sortino", "calmar"):
+            assert abs(float(result.leaderboard.iloc[0][col]) - float(numpy_result.leaderboard.iloc[0][col])) <= 1e-6
     else:
         assert result.backend == "numpy-vectorized"
 

@@ -5,8 +5,8 @@ echo ===================================================
 echo   QuantDesk setup
 echo ===================================================
 echo.
-echo A helper window will open. Follow the numbered steps.
-echo You can close this window after the helper starts.
+echo Follow the numbered steps in this window.
+echo Keep this window open until it says Done.
 echo.
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0windows\Install-QuantDesk.ps1"
 if errorlevel 1 (

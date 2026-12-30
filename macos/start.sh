@@ -12,7 +12,10 @@ qd_load_env
 QUANTDESK_PORT="$port"
 qd_write_env
 echo "Starting QuantDesk..."
-qd_compose up -d
+if ! qd_compose up -d; then
+  qd_pull
+  qd_compose up -d
+fi
 if ! qd_wait_healthy; then
   qd_fail "QuantDesk started but the page did not become ready." "Wait one minute, then double-click the QuantDesk icon again."
 fi

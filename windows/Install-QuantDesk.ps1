@@ -26,20 +26,32 @@ function Get-WindowsCaption {
     }
 }
 
-function Test-VirtualizationReady {
+function Test-HypervisorPresent {
+    try {
+        $cs = Get-CimInstance Win32_ComputerSystem
+        if ($cs.HypervisorPresent) { return $true }
+    } catch {}
+    try {
+        $wsl = & wsl --status 2>&1 | Out-String
+        if ($LASTEXITCODE -eq 0 -and $wsl -match "Default Version:\s*2") { return $true }
+        if ($wsl -match "WSL") { return $true }
+    } catch {}
+    return $false
+}
+
+function Test-VirtualizationFirmwareOff {
     try {
         $cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
         if ($null -ne $cpu.VirtualizationFirmwareEnabled) {
-            return [bool]$cpu.VirtualizationFirmwareEnabled
+            return -not [bool]$cpu.VirtualizationFirmwareEnabled
         }
     } catch {}
     try {
         $info = systeminfo
         $joined = ($info | Out-String)
-        if ($joined -match "Virtualization Enabled In Firmware:\s+Yes") { return $true }
-        if ($joined -match "Virtualization Enabled In Firmware:\s+No") { return $false }
+        if ($joined -match "Virtualization Enabled In Firmware:\s+No") { return $true }
     } catch {}
-    return $true
+    return $false
 }
 
 function Test-DockerInstalled {
@@ -73,14 +85,19 @@ function New-QuantDeskShortcut {
         [string]$ScriptPath,
         [string]$IconPath
     )
-    $desktop = [Environment]::GetFolderPath("Desktop")
+    $desktop = Get-QuantDeskDesktopDir
     $lnkPath = Join-Path $desktop "$Name.lnk"
     $shell = New-Object -ComObject WScript.Shell
     $lnk = $shell.CreateShortcut($lnkPath)
     $lnk.TargetPath = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
-    $lnk.Arguments = "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$ScriptPath`""
+    if ($Name -eq "QuantDesk") {
+        $lnk.Arguments = "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$ScriptPath`""
+        $lnk.WindowStyle = 7
+    } else {
+        $lnk.Arguments = "-NoProfile -ExecutionPolicy Bypass -File `"$ScriptPath`""
+        $lnk.WindowStyle = 1
+    }
     $lnk.WorkingDirectory = Get-QuantDeskHome
-    $lnk.WindowStyle = 7
     if ($IconPath -and (Test-Path $IconPath)) {
         $lnk.IconLocation = $IconPath
     }
@@ -111,8 +128,12 @@ try {
     if ($build -lt 19041) {
         Stop-QuantDeskWithHelp -Problem "This Windows version is too old for QuantDesk." -WhatToDo "Update to Windows 10 version 2004 or newer, or use Windows 11, then run Install QuantDesk again."
     }
-    if (-not (Test-VirtualizationReady)) {
-        Stop-QuantDeskWithHelp -Problem "This computer has virtualization turned off. Docker Desktop needs it." -WhatToDo "Restart the computer, enter BIOS/UEFI setup, turn on Intel VT-x or AMD-V (sometimes called SVM), save, then run Install QuantDesk again. If you are not sure how, ask the person who helps you with this computer."
+    if (Test-HypervisorPresent) {
+        Write-Host "Windows virtualization support is already running."
+    } elseif (Test-VirtualizationFirmwareOff) {
+        Write-Host "Warning: this computer reports that virtualization is turned off."
+        Write-Host "Docker Desktop usually needs Intel VT-x or AMD-V. Setup will continue, and Docker will say if it cannot start."
+        Write-QuantDeskLog "VirtualizationFirmwareEnabled is false and no hypervisor was detected; continuing with a warning."
     }
     Write-Host "This computer can run QuantDesk."
 
@@ -175,10 +196,11 @@ try {
     }
     Write-Host "Your QuantDesk files are in $homeDir"
     Write-Host "Your saved work will be in $dataDir"
+    Import-QuantDeskNamedVolume
 
     Write-Step 5 "Downloading QuantDesk"
     Write-Host "This can take several minutes the first time. Please leave this window open."
-    Invoke-QuantDeskCompose -ComposeArgs @("pull")
+    Invoke-QuantDeskPull
     Write-Host "Download finished."
 
     Write-Step 6 "Creating desktop icons"
@@ -197,6 +219,7 @@ try {
     Open-QuantDeskBrowser
     Write-Host ""
     Write-Host "QuantDesk is ready."
+    Write-Host "Done."
     Write-Host "Next time, double-click the QuantDesk icon on the desktop."
     Write-Host "To enter Upstox keys: open the left sidebar, paste the API Key and Secret, then click Save to .env."
     Write-QuantDeskLog "Installer finished successfully"

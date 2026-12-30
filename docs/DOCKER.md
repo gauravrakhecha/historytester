@@ -1,6 +1,6 @@
 # QuantDesk in Docker
 
-One image runs QuantDesk on a Windows desktop, a Mac, and a cloud Linux VPS. The Streamlit app and the `quantdesk/` package are unchanged. Packaging lives in `Dockerfile`, Compose files, launch scripts, and this document.
+One image runs QuantDesk on a Windows desktop, a Mac, and a cloud Linux VPS. Packaging lives in `Dockerfile`, Compose files, launch scripts, and this document. The vectorbt sweep path in `quantdesk/backtest/vector_sweep.py` now follows the NumPy next-bar fill rules so both backends agree.
 
 If you only want to click icons and use the app, start with [QUICKSTART_BEGINNER.md](QUICKSTART_BEGINNER.md). This page is for people who are comfortable with Docker.
 
@@ -34,7 +34,7 @@ docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
 - A non-root user `quantdesk` (uid **10001**)
 - `HEALTHCHECK` against `http://127.0.0.1:8501/_stcore/health`
 
-On the verification host, `docker images` reported **3.1 GB** for the linux/amd64 image. The previous image without vectorbt was 2.93 GB. Reported size varies with the Docker version and storage driver.
+On the verification host, `docker image inspect --format '{{.Size}}'` reported **834381384 bytes** (0.83 GB decimal / 0.78 GiB) for the linux/amd64 image. The `docker images` SIZE column on the same host reported **3.1 GB**. Those two numbers differ because Docker 29 with the containerd snapshotter reports a compressed/content size in `inspect` and a larger unpacked size in `docker images`. Quote the measurement method when comparing sizes.
 
 `.dockerignore` drops `.git`, virtualenvs, caches, `.env*`, logs, `/data/`, `/datalake/`, `*.db`, `progress.json`, `plots/`, `/build/`, and tests. It does **not** drop every `dist/` folder, because the chart bundle lives in `quantdesk/viz/assets/openalgo-charts/dist/`.
 

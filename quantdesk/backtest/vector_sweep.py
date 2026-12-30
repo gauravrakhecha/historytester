@@ -453,6 +453,83 @@ def _wide_field(aligned: Mapping[str, pd.DataFrame], field: str) -> pd.DataFrame
     return pd.DataFrame({name: df[field] for name, df in aligned.items()})
 
 
+def _numpy_execution_events(
+    df: pd.DataFrame,
+    entries: pd.Series,
+    exits: pd.Series,
+    *,
+    sl_pct: float,
+    tgt_pct: float,
+    fees: float,
+    slippage: float,
+) -> tuple[pd.Series, pd.Series, pd.Series]:
+    """Executed entry/exit bars and fill prices using the NumPy next-bar rules.
+
+    Signal on close t fills at t+1 open. Stops and targets use the same
+    fee-adjusted entry price as ``_simulate_numpy_symbol``. vectorbt then
+    runs those exact events so both backends share trade bars and fills.
+    """
+    idx = df.index
+    o = df["open"].to_numpy(dtype="float64")
+    h = df["high"].to_numpy(dtype="float64")
+    l = df["low"].to_numpy(dtype="float64")
+    c = df["close"].to_numpy(dtype="float64")
+    e = entries.reindex(idx).fillna(False).to_numpy()
+    x = exits.reindex(idx).fillna(False).to_numpy()
+    n = len(idx)
+    ent = np.zeros(n, dtype=bool)
+    ex = np.zeros(n, dtype=bool)
+    px = np.where(np.isfinite(o), o, c)
+    position = 0.0
+    entry_px = 0.0
+    pending_entry = False
+    pending_exit = False
+    fee = float(fees or 0.0)
+    slip = float(slippage or 0.0)
+    sl = float(sl_pct or 0.0)
+    tgt = float(tgt_pct or 0.0)
+
+    for i in range(n):
+        px_open = o[i] if np.isfinite(o[i]) else c[i]
+        if not np.isfinite(px_open) or px_open <= 0:
+            continue
+        if pending_exit and position > 0:
+            ex[i] = True
+            px[i] = px_open
+            position = 0.0
+            entry_px = 0.0
+        pending_exit = False
+        if pending_entry and position == 0:
+            fill = px_open * (1.0 + slip)
+            ent[i] = True
+            px[i] = px_open
+            position = 1.0
+            entry_px = fill * (1.0 + fee)
+        pending_entry = False
+        if position > 0:
+            stop_hit = sl > 0 and np.isfinite(l[i]) and l[i] <= entry_px * (1.0 - sl)
+            tgt_hit = tgt > 0 and np.isfinite(h[i]) and h[i] >= entry_px * (1.0 + tgt)
+            if stop_hit or tgt_hit:
+                raw = entry_px * (1.0 - sl) if stop_hit else entry_px * (1.0 + tgt)
+                ex[i] = True
+                px[i] = raw
+                position = 0.0
+                entry_px = 0.0
+            elif x[i]:
+                pending_exit = True
+        elif e[i]:
+            pending_entry = True
+
+    if position > 0 and n:
+        ex[-1] = True
+        px[-1] = c[-1] if np.isfinite(c[-1]) else o[-1]
+    return (
+        pd.Series(ent, index=idx),
+        pd.Series(ex, index=idx),
+        pd.Series(px, index=idx),
+    )
+
+
 def _run_vectorbt_combo(
     aligned: Mapping[str, pd.DataFrame],
     strategy: str,
@@ -462,13 +539,18 @@ def _run_vectorbt_combo(
     vbt = vectorbt_module()
     if vbt is None:
         raise RuntimeError("vectorbt is not installed")
-    close = _wide_field(aligned, "close").ffill()
-    high = _wide_field(aligned, "high").ffill()
-    low = _wide_field(aligned, "low").ffill()
-    open_ = _wide_field(aligned, "open").ffill()
-    entries = pd.DataFrame(False, index=close.index, columns=close.columns)
-    exits = pd.DataFrame(False, index=close.index, columns=close.columns)
+    calendar = None
+    for df in aligned.values():
+        calendar = df.index if calendar is None else calendar.union(df.index)
+    if calendar is None:
+        calendar = pd.DatetimeIndex([])
+    n_sym = max(len(aligned), 1)
+    sleeve = float(cfg.init_cash) / n_sym
+    sl = float(params.get("sl_pct", 0.0) or 0.0)
+    tgt = float(params.get("tgt_pct", 0.0) or 0.0)
     strat_params = {k: v for k, v in params.items() if k not in {"sl_pct", "tgt_pct"}}
+    curves = []
+    pnls: list[float] = []
     for name, df in aligned.items():
         local = df.dropna(subset=["close"])
         if local.empty:
@@ -476,49 +558,38 @@ def _run_vectorbt_combo(
         signal_frame = local.reset_index()
         if "timestamp" not in signal_frame.columns:
             signal_frame = signal_frame.rename(columns={signal_frame.columns[0]: "timestamp"})
-        e, x = generate_signals(signal_frame, strategy, strat_params)
-        e.index = local.index
-        x.index = local.index
-        entries.loc[e.index, name] = e.to_numpy()
-        exits.loc[x.index, name] = x.to_numpy()
-    sl = float(params.get("sl_pct", 0.0) or 0.0)
-    tgt = float(params.get("tgt_pct", 0.0) or 0.0)
-    kwargs = dict(
-        close=close,
-        entries=entries,
-        exits=exits,
-        fees=float(cfg.fees or 0.0),
-        slippage=float(cfg.slippage or 0.0),
-        init_cash=float(cfg.init_cash),
-        freq="1D",
-        cash_sharing=True,
-        group_by=True,
-    )
-    if sl > 0:
-        kwargs["sl_stop"] = sl
-    if tgt > 0:
-        kwargs["tp_stop"] = tgt
-    # Prefer OHLC stops when the installed vectorbt accepts high/low/open.
-    try:
-        pf = vbt.Portfolio.from_signals(open=open_, high=high, low=low, **kwargs)
-    except TypeError:
-        pf = vbt.Portfolio.from_signals(**kwargs)
-    equity = pf.value()
-    if isinstance(equity, pd.DataFrame):
-        equity = equity.iloc[:, 0] if equity.shape[1] == 1 else equity.sum(axis=1)
-    equity = pd.Series(equity).astype("float64")
-    trades = pf.trades.records_readable if hasattr(pf, "trades") else None
-    pnls: list[float] = []
-    if trades is not None and len(trades):
-        col = "PnL" if "PnL" in trades.columns else ("pnl" if "pnl" in trades.columns else None)
-        if col:
-            pnls = [float(x) for x in trades[col].tolist() if pd.notna(x)]
-    metrics = _metrics_from_equity(equity, pnls)
-    try:
-        metrics["trade_count"] = int(pf.trades.count()) if hasattr(pf.trades, "count") else metrics["trade_count"]
-    except Exception:  # noqa: BLE001
-        pass
-    return metrics, equity
+        entries, exits = generate_signals(signal_frame, strategy, strat_params)
+        entries.index = local.index
+        exits.index = local.index
+        exec_entries, exec_exits, price = _numpy_execution_events(
+            local, entries, exits,
+            sl_pct=sl, tgt_pct=tgt, fees=cfg.fees, slippage=cfg.slippage,
+        )
+        pf = vbt.Portfolio.from_signals(
+            close=local["close"],
+            open=local["open"],
+            high=local["high"],
+            low=local["low"],
+            price=price,
+            entries=exec_entries,
+            exits=exec_exits,
+            fees=float(cfg.fees or 0.0),
+            slippage=float(cfg.slippage or 0.0),
+            init_cash=sleeve,
+            freq="1D",
+        )
+        equity = pd.Series(pf.value()).astype("float64")
+        curves.append(equity.reindex(calendar).ffill().fillna(sleeve))
+        trades = pf.trades.records_readable if hasattr(pf, "trades") else None
+        if trades is not None and len(trades):
+            col = "PnL" if "PnL" in trades.columns else ("pnl" if "pnl" in trades.columns else None)
+            if col:
+                pnls.extend(float(x) for x in trades[col].tolist() if pd.notna(x))
+    if not curves:
+        equity = pd.Series(float(cfg.init_cash), index=calendar)
+    else:
+        equity = pd.concat(curves, axis=1).sum(axis=1)
+    return _metrics_from_equity(equity, pnls), equity
 
 
 def _choose_backend(requested: Optional[str]) -> str:

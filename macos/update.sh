@@ -3,7 +3,7 @@ set -euo pipefail
 . "$(cd "$(dirname "$0")" && pwd)/common.sh"
 qd_assert_docker
 echo "Downloading the newest QuantDesk. Your saved work stays on this Mac."
-qd_compose pull
+qd_pull
 qd_compose up -d
 if ! qd_wait_healthy; then
   qd_fail "The update downloaded but QuantDesk did not become ready." "Double-click the QuantDesk icon. If the page still does not open, restart the Mac and try Update QuantDesk again."

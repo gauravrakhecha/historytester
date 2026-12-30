@@ -21,7 +21,13 @@ try {
     Write-QuantDeskComposeEnv -Map $cfg
 
     Write-Host "Starting QuantDesk..."
-    Invoke-QuantDeskCompose -ComposeArgs @("up", "-d")
+    try {
+        Invoke-QuantDeskCompose -ComposeArgs @("up", "-d") | Out-Null
+    } catch {
+        Write-QuantDeskLog "Start failed: $($_.Exception.Message)"
+        Invoke-QuantDeskPull
+        Invoke-QuantDeskCompose -ComposeArgs @("up", "-d") | Out-Null
+    }
 
     if (-not (Wait-QuantDeskHealthy -Seconds 180)) {
         Stop-QuantDeskWithHelp -Problem "QuantDesk started but the page did not become ready." -WhatToDo "Wait one minute, then double-click the QuantDesk icon again. If it still fails, open the log file and send it to the person who helps you with the computer."

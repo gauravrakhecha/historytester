@@ -28,6 +28,8 @@ Your saved work lives in:
 
 `C:\Users\YOURNAME\QuantDesk\data`
 
+If you used an earlier Docker install, setup copies that old saved work into this folder once. The old storage is kept and is not deleted.
+
 ## Mac: first-time setup
 
 1. Download and unzip QuantDesk.
@@ -70,7 +72,7 @@ Keep those keys private. Do not email them or put them in a chat.
 
 ## Backups
 
-**Backup QuantDesk** writes a zip file into your Documents folder, named like `QuantDesk-backup-20261230-1530.zip`.
+**Backup QuantDesk** stops the app first, then writes a zip file into your Documents folder, named like `QuantDesk-backup-20261230-1530.zip`. The zip includes hidden settings files such as saved keys.
 
 To restore:
 
