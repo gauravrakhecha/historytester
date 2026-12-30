@@ -32,15 +32,33 @@ qd_fail() {
 
 qd_compose_env() { echo "$(qd_home)/compose.env"; }
 
+qd_unquote() {
+  local value="$1"
+  value="${value%\"}"
+  value="${value#\"}"
+  value="${value%\'}"
+  value="${value#\'}"
+  printf '%s' "$value"
+}
+
 qd_load_env() {
   QUANTDESK_PORT=8501
   QUANTDESK_HOST_DATA="$(qd_data)"
   QUANTDESK_IMAGE="ghcr.io/gauravrakhecha/quantdesk:latest"
+  local line key value
   if [ -f "$(qd_compose_env)" ]; then
-    # shellcheck disable=SC1090
-    set -a
-    . "$(qd_compose_env)"
-    set +a
+    while IFS= read -r line || [ -n "$line" ]; do
+      case "$line" in
+        ''|\#*) continue ;;
+      esac
+      key="${line%%=*}"
+      value="$(qd_unquote "${line#*=}")"
+      case "$key" in
+        QUANTDESK_PORT) QUANTDESK_PORT="$value" ;;
+        QUANTDESK_HOST_DATA) QUANTDESK_HOST_DATA="$value" ;;
+        QUANTDESK_IMAGE) QUANTDESK_IMAGE="$value" ;;
+      esac
+    done < "$(qd_compose_env)"
   fi
 }
 
@@ -48,9 +66,9 @@ qd_write_env() {
   mkdir -p "$(qd_home)"
   cat > "$(qd_compose_env)" <<EOF
 # QuantDesk settings for this computer. Safe to keep. Do not put passwords here.
-QUANTDESK_PORT=${QUANTDESK_PORT}
-QUANTDESK_HOST_DATA=${QUANTDESK_HOST_DATA}
-QUANTDESK_IMAGE=${QUANTDESK_IMAGE}
+QUANTDESK_PORT="${QUANTDESK_PORT}"
+QUANTDESK_HOST_DATA="${QUANTDESK_HOST_DATA}"
+QUANTDESK_IMAGE="${QUANTDESK_IMAGE}"
 EOF
 }
 
@@ -164,7 +182,24 @@ qd_migrate_volume() {
     qd_log "Visible data folder already has files; skipping volume copy."
     return 0
   fi
-  vol="$(docker volume ls --format '{{.Name}}' | grep -E '(^|_)quantdesk-userdata$' | head -n 1 || true)"
+  local candidates newest created best
+  candidates="$(docker volume ls --format '{{.Name}}' | grep -E '(^|_)quantdesk-userdata$' | grep -v -E '^(qd-env-check_|quantdesk-ci-)' || true)"
+  vol=""
+  if printf '%s\n' "$candidates" | grep -qx 'quantdesk_quantdesk-userdata'; then
+    vol="quantdesk_quantdesk-userdata"
+  else
+    best=""
+    newest=""
+    while IFS= read -r name; do
+      [ -z "$name" ] && continue
+      created="$(docker volume inspect "$name" --format '{{.CreatedAt}}' 2>/dev/null || true)"
+      if [ -z "$best" ] || [ "$created" \> "$newest" ]; then
+        best="$name"
+        newest="$created"
+      fi
+    done <<< "$candidates"
+    vol="$best"
+  fi
   if [ -z "$vol" ]; then
     qd_log "No earlier QuantDesk data volume was found."
     return 0
@@ -172,7 +207,7 @@ qd_migrate_volume() {
   echo "Found saved work from an earlier QuantDesk install. Copying it into your QuantDesk data folder..."
   qd_log "Migrating volume ${vol} to ${data}"
   mkdir -p "$data"
-  docker run --rm -v "${vol}:/from" -v "${data}:/to" alpine sh -c "cp -a /from/. /to/"
+  docker run --rm -v "${vol}:/from" -v "${data}:/to" alpine sh -c "cp -a /from/. /to/ && chown -R 10001:10001 /to"
   echo "Copied from Docker volume ${vol}. The original volume was kept." > "$marker"
   echo "Your earlier QuantDesk data is now in ${data}"
   echo "The old storage was kept and was not deleted."

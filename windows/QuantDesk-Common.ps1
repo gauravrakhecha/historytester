@@ -273,7 +273,41 @@ function Import-QuantDeskNamedVolume {
         Write-QuantDeskLog "Could not list Docker volumes: $($_.Exception.Message)"
         return
     }
-    $match = $volumes | Where-Object { $_ -eq "quantdesk-userdata" -or $_ -like "*quantdesk-userdata" } | Select-Object -First 1
+    $candidates = @($volumes | Where-Object {
+        ($_ -eq "quantdesk-userdata" -or $_ -like "*quantdesk-userdata") -and
+        ($_ -notlike "qd-env-check_*") -and
+        ($_ -notlike "*_ci-*") -and
+        ($_ -notlike "quantdesk-ci-*")
+    })
+    $match = $null
+    if ($candidates -contains "quantdesk_quantdesk-userdata") {
+        $match = "quantdesk_quantdesk-userdata"
+    } elseif ($candidates.Count -eq 1) {
+        $match = $candidates[0]
+    } elseif ($candidates.Count -gt 1) {
+        $dated = @()
+        foreach ($name in $candidates) {
+            $created = ""
+            try { $created = (& docker volume inspect $name --format "{{.CreatedAt}}" 2>$null) } catch {}
+            $dated += [pscustomobject]@{ Name = $name; Created = $created }
+        }
+        $ordered = @($dated | Sort-Object Created -Descending)
+        if ($ordered.Count -ge 2 -and $ordered[0].Created -and $ordered[0].Created -ne $ordered[1].Created) {
+            $match = $ordered[0].Name
+            Write-Host "Several earlier QuantDesk storage folders were found. Using the newest one: $match"
+        } else {
+            Write-Host "Several earlier QuantDesk storage folders were found:"
+            for ($i = 0; $i -lt $candidates.Count; $i++) {
+                Write-Host ("  {0}. {1}" -f ($i + 1), $candidates[$i])
+            }
+            $choice = Read-Host "Type the number of the folder that has your old QuantDesk work"
+            $idx = 0
+            if (-not [int]::TryParse($choice, [ref]$idx) -or $idx -lt 1 -or $idx -gt $candidates.Count) {
+                Stop-QuantDeskWithHelp -Problem "QuantDesk could not tell which old storage folder to copy." -WhatToDo "Run Install QuantDesk again and type the number of the folder that holds your old work."
+            }
+            $match = $candidates[$idx - 1]
+        }
+    }
     if (-not $match) {
         Write-QuantDeskLog "No earlier QuantDesk data volume was found."
         return
@@ -282,7 +316,7 @@ function Import-QuantDeskNamedVolume {
     Write-QuantDeskLog "Migrating volume $match to $dataDir"
     New-Item -ItemType Directory -Path $dataDir -Force | Out-Null
     $unixData = ($dataDir -replace "\\", "/")
-    & docker run --rm -v "${match}:/from" -v "${unixData}:/to" alpine sh -c "cp -a /from/. /to/"
+    & docker run --rm -v "${match}:/from" -v "${unixData}:/to" alpine sh -c "cp -a /from/. /to/ && chown -R 10001:10001 /to"
     if ($LASTEXITCODE -ne 0) {
         Stop-QuantDeskWithHelp -Problem "QuantDesk found earlier saved work but could not copy it." -WhatToDo "Leave Docker Desktop running and run Install QuantDesk again. Your earlier data was not deleted."
     }

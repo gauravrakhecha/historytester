@@ -565,20 +565,59 @@ def _run_vectorbt_combo(
             local, entries, exits,
             sl_pct=sl, tgt_pct=tgt, fees=cfg.fees, slippage=cfg.slippage,
         )
+        # from_signals drops a trade when entry and exit land on the same bar
+        # (same-bar SL/TP, or a last-bar entry that is force-closed). Split those
+        # round trips onto a one-nanosecond exit leg, then collapse equity back.
+        exp_index = []
+        exp_close = []
+        exp_open = []
+        exp_high = []
+        exp_low = []
+        exp_entries = []
+        exp_exits = []
+        exp_price = []
+        for ts in local.index:
+            same_bar = bool(exec_entries.loc[ts]) and bool(exec_exits.loc[ts])
+            exp_index.append(ts)
+            exp_close.append(float(local.loc[ts, "close"]))
+            exp_open.append(float(local.loc[ts, "open"]))
+            exp_high.append(float(local.loc[ts, "high"]))
+            exp_low.append(float(local.loc[ts, "low"]))
+            exp_entries.append(bool(exec_entries.loc[ts]))
+            exp_exits.append(bool(exec_exits.loc[ts]) and not same_bar)
+            if bool(exec_entries.loc[ts]):
+                exp_price.append(float(local.loc[ts, "open"]) if np.isfinite(local.loc[ts, "open"]) else float(local.loc[ts, "close"]))
+            else:
+                exp_price.append(float(price.loc[ts]))
+            if same_bar:
+                exp_index.append(ts + pd.Timedelta(nanoseconds=1))
+                exp_close.append(float(local.loc[ts, "close"]))
+                exp_open.append(float(local.loc[ts, "open"]))
+                exp_high.append(float(local.loc[ts, "high"]))
+                exp_low.append(float(local.loc[ts, "low"]))
+                exp_entries.append(False)
+                exp_exits.append(True)
+                exp_price.append(float(price.loc[ts]))
+        exp_index = pd.DatetimeIndex(exp_index)
         pf = vbt.Portfolio.from_signals(
-            close=local["close"],
-            open=local["open"],
-            high=local["high"],
-            low=local["low"],
-            price=price,
-            entries=exec_entries,
-            exits=exec_exits,
+            close=pd.Series(exp_close, index=exp_index),
+            open=pd.Series(exp_open, index=exp_index),
+            high=pd.Series(exp_high, index=exp_index),
+            low=pd.Series(exp_low, index=exp_index),
+            price=pd.Series(exp_price, index=exp_index),
+            entries=pd.Series(exp_entries, index=exp_index),
+            exits=pd.Series(exp_exits, index=exp_index),
             fees=float(cfg.fees or 0.0),
             slippage=float(cfg.slippage or 0.0),
             init_cash=sleeve,
             freq="1D",
         )
-        equity = pd.Series(pf.value()).astype("float64")
+        raw_equity = pd.Series(pf.value()).astype("float64")
+        collapsed = []
+        for ts in local.index:
+            exit_leg = ts + pd.Timedelta(nanoseconds=1)
+            collapsed.append(float(raw_equity.loc[exit_leg] if exit_leg in raw_equity.index else raw_equity.loc[ts]))
+        equity = pd.Series(collapsed, index=local.index)
         curves.append(equity.reindex(calendar).ffill().fillna(sleeve))
         trades = pf.trades.records_readable if hasattr(pf, "trades") else None
         if trades is not None and len(trades):
@@ -590,6 +629,122 @@ def _run_vectorbt_combo(
     else:
         equity = pd.concat(curves, axis=1).sum(axis=1)
     return _metrics_from_equity(equity, pnls), equity
+
+
+def _pair_event_bars(entries: pd.Series, exits: pd.Series) -> list[tuple[pd.Timestamp, pd.Timestamp]]:
+    bars = []
+    open_entry = None
+    for ts in entries.index:
+        if open_entry is None and bool(entries.loc[ts]):
+            open_entry = pd.Timestamp(ts)
+        if open_entry is not None and bool(exits.loc[ts]):
+            bars.append((open_entry, pd.Timestamp(ts)))
+            open_entry = None
+    return bars
+
+
+def _floor_trade_timestamp(value) -> pd.Timestamp:
+    ts = pd.Timestamp(value)
+    if ts.nanosecond:
+        ts = ts - pd.Timedelta(nanoseconds=int(ts.nanosecond))
+    return ts
+
+
+def collect_sweep_trade_bars(
+    data: DataLike,
+    config: Optional[SweepConfig] = None,
+) -> list[tuple[str, pd.Timestamp, pd.Timestamp]]:
+    """Entry/exit bars for the selected backend, using the NumPy fill rules."""
+    cfg = config or SweepConfig()
+    strategy = str(cfg.strategy or "ema_crossover").strip().lower()
+    frames = load_sweep_universe(data)
+    _calendar, aligned = _align_universe(frames)
+    backend = _choose_backend(cfg.backend)
+    params = {
+        **(cfg.param_grid or {}),
+        "sl_pct": float(cfg.sl_pct[0] if isinstance(cfg.sl_pct, (list, tuple)) else (cfg.sl_pct or 0.0)),
+        "tgt_pct": float(cfg.tgt_pct[0] if isinstance(cfg.tgt_pct, (list, tuple)) else (cfg.tgt_pct or 0.0)),
+    }
+    # param_grid values may be lists; callers of this helper pass scalars via a one-value grid.
+    flat = {}
+    for key, value in (cfg.param_grid or {}).items():
+        flat[key] = value[0] if isinstance(value, (list, tuple)) else value
+    flat["sl_pct"] = params["sl_pct"]
+    flat["tgt_pct"] = params["tgt_pct"]
+    sl = float(flat.get("sl_pct", 0.0) or 0.0)
+    tgt = float(flat.get("tgt_pct", 0.0) or 0.0)
+    strat_params = {k: v for k, v in flat.items() if k not in {"sl_pct", "tgt_pct"}}
+    rows: list[tuple[str, pd.Timestamp, pd.Timestamp]] = []
+    vbt = vectorbt_module() if backend == "vectorbt" else None
+    n_sym = max(len(aligned), 1)
+    sleeve = float(cfg.init_cash) / n_sym
+    for name, df in aligned.items():
+        local = df.dropna(subset=["close"])
+        if local.empty:
+            continue
+        signal_frame = local.reset_index()
+        if "timestamp" not in signal_frame.columns:
+            signal_frame = signal_frame.rename(columns={signal_frame.columns[0]: "timestamp"})
+        entries, exits = generate_signals(signal_frame, strategy, strat_params)
+        entries.index = local.index
+        exits.index = local.index
+        exec_entries, exec_exits, price = _numpy_execution_events(
+            local, entries, exits,
+            sl_pct=sl, tgt_pct=tgt, fees=cfg.fees, slippage=cfg.slippage,
+        )
+        if backend != "vectorbt" or vbt is None:
+            for entry_ts, exit_ts in _pair_event_bars(exec_entries, exec_exits):
+                rows.append((str(name), entry_ts, exit_ts))
+            continue
+        # Reuse the same split-bar booking as the vectorbt sweep.
+        exp_index = []
+        payload = {k: [] for k in ("close", "open", "high", "low", "entries", "exits", "price")}
+        for ts in local.index:
+            same_bar = bool(exec_entries.loc[ts]) and bool(exec_exits.loc[ts])
+            exp_index.append(ts)
+            payload["close"].append(float(local.loc[ts, "close"]))
+            payload["open"].append(float(local.loc[ts, "open"]))
+            payload["high"].append(float(local.loc[ts, "high"]))
+            payload["low"].append(float(local.loc[ts, "low"]))
+            payload["entries"].append(bool(exec_entries.loc[ts]))
+            payload["exits"].append(bool(exec_exits.loc[ts]) and not same_bar)
+            if bool(exec_entries.loc[ts]):
+                payload["price"].append(float(local.loc[ts, "open"]) if np.isfinite(local.loc[ts, "open"]) else float(local.loc[ts, "close"]))
+            else:
+                payload["price"].append(float(price.loc[ts]))
+            if same_bar:
+                exp_index.append(ts + pd.Timedelta(nanoseconds=1))
+                payload["close"].append(float(local.loc[ts, "close"]))
+                payload["open"].append(float(local.loc[ts, "open"]))
+                payload["high"].append(float(local.loc[ts, "high"]))
+                payload["low"].append(float(local.loc[ts, "low"]))
+                payload["entries"].append(False)
+                payload["exits"].append(True)
+                payload["price"].append(float(price.loc[ts]))
+        exp_index = pd.DatetimeIndex(exp_index)
+        pf = vbt.Portfolio.from_signals(
+            close=pd.Series(payload["close"], index=exp_index),
+            open=pd.Series(payload["open"], index=exp_index),
+            high=pd.Series(payload["high"], index=exp_index),
+            low=pd.Series(payload["low"], index=exp_index),
+            price=pd.Series(payload["price"], index=exp_index),
+            entries=pd.Series(payload["entries"], index=exp_index),
+            exits=pd.Series(payload["exits"], index=exp_index),
+            fees=float(cfg.fees or 0.0),
+            slippage=float(cfg.slippage or 0.0),
+            init_cash=sleeve,
+            freq="1D",
+        )
+        trades = pf.trades.records_readable
+        if trades is None or not len(trades):
+            continue
+        for _, trade in trades.iterrows():
+            rows.append((
+                str(name),
+                _floor_trade_timestamp(trade["Entry Timestamp"]),
+                _floor_trade_timestamp(trade["Exit Timestamp"]),
+            ))
+    return rows
 
 
 def _choose_backend(requested: Optional[str]) -> str:

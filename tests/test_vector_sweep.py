@@ -16,6 +16,7 @@ from quantdesk.backtest.portfolio import PortfolioConfig, run_portfolio_backtest
 from quantdesk.backtest.vector_sweep import (
     STRATEGY_TEMPLATES,
     SweepConfig,
+    collect_sweep_trade_bars,
     expand_grid,
     generate_signals,
     load_sweep_universe,
@@ -190,6 +191,81 @@ def test_vectorbt_backend_or_forced_fallback(monkeypatch):
     )
     assert forced.backend == "numpy-vectorized"
     reset_optional_dep_cache()
+
+
+def _parity_ohlcv(symbol, n, seed, start_px, drift, start="2024-01-01 09:15", freq="5min", wide=False):
+    rng = np.random.default_rng(seed)
+    close = start_px + np.arange(n) * drift + np.cumsum(rng.normal(0, 0.35, size=n))
+    close = np.maximum(close, 5.0)
+    span = 3.5 if wide else 1.2
+    return pd.DataFrame(
+        {
+            "timestamp": pd.date_range(start, periods=n, freq=freq),
+            "symbol": symbol,
+            "isin": symbol,
+            "open": close - 0.15,
+            "high": close + span,
+            "low": close - span,
+            "close": close,
+            "volume": 1_000_000,
+        }
+    )
+
+
+def _parity_universe(staggered=False, n=160):
+    data = {
+        "RELIANCE": _parity_ohlcv("RELIANCE", n, 11, 100, 0.04, wide=True),
+        "TCS": _parity_ohlcv("TCS", n, 12, 200, -0.02, wide=True),
+    }
+    if staggered:
+        data["TCS"] = data["TCS"].iloc[20:].reset_index(drop=True)
+    csv_path = __import__("os").environ.get("QUANTDESK_TEST_CSV")
+    if csv_path:
+        real = pd.read_csv(csv_path)
+        frames = load_sweep_universe(real)
+        if frames:
+            return frames
+    return data
+
+
+_PARITY_CASES = [
+    ("ema_crossover", {"fast": [8], "slow": [21]}, 0.005, 0.04, 0.0003, 0.0002, False),
+    ("ema_crossover", {"fast": [8], "slow": [21]}, 0.01, 0.08, 0.0003, 0.0002, True),
+    ("sma_crossover", {"fast": [10], "slow": [50]}, 0.005, 0.04, 0.0010, 0.0005, False),
+    ("rsi_mean_reversion", {"period": [7], "oversold": [30], "overbought": [70]}, 0.01, 0.04, 0.0003, 0.0002, False),
+    ("donchian_breakout", {"lookback": [10]}, 0.005, 0.10, 0.0003, 0.0002, True),
+    ("kama_trend", {"period": [10], "fast": [2], "slow": [30]}, 0.01, 0.04, 0.0003, 0.0002, False),
+    ("ema_crossover", {"fast": [8], "slow": [21]}, 0.05, 0.20, 0.0003, 0.0002, False),
+]
+
+
+@pytest.mark.skipif(not has_vectorbt(), reason="vectorbt is not installed")
+@pytest.mark.parametrize("strategy,grid,sl,tgt,fees,slip,staggered", _PARITY_CASES)
+def test_vectorbt_parity_trade_bars_and_metrics(strategy, grid, sl, tgt, fees, slip, staggered):
+    # n=44 forces a last-bar entry that NumPy closes on the same bar.
+    n = 44 if (strategy == "ema_crossover" and sl == 0.05) else 160
+    data = _parity_universe(staggered=staggered, n=n)
+    common = dict(
+        strategy=strategy,
+        param_grid=grid,
+        sl_pct=sl,
+        tgt_pct=tgt,
+        fees=fees,
+        slippage=slip,
+    )
+    numpy_result = run_parameter_sweep(data, SweepConfig(**common, backend="numpy-vectorized"))
+    vbt_result = run_parameter_sweep(data, SweepConfig(**common, backend="vectorbt"))
+    assert numpy_result.backend == "numpy-vectorized"
+    assert vbt_result.backend == "vectorbt"
+    assert int(vbt_result.leaderboard.iloc[0]["trade_count"]) == int(numpy_result.leaderboard.iloc[0]["trade_count"])
+    for col in ("sharpe", "cagr", "max_drawdown", "end_equity", "sortino", "calmar", "win_rate"):
+        assert abs(float(vbt_result.leaderboard.iloc[0][col]) - float(numpy_result.leaderboard.iloc[0][col])) <= 1e-6
+    numpy_bars = collect_sweep_trade_bars(data, SweepConfig(**common, backend="numpy-vectorized"))
+    vbt_bars = collect_sweep_trade_bars(data, SweepConfig(**common, backend="vectorbt"))
+    assert vbt_bars == numpy_bars
+    if numpy_result.equity is not None and vbt_result.equity is not None:
+        left, right = numpy_result.equity.align(vbt_result.equity, join="inner")
+        np.testing.assert_allclose(right.to_numpy(), left.to_numpy(), rtol=0.0, atol=1e-6)
 
 
 def test_load_from_long_panel_and_lake(tmp_path):

@@ -32,7 +32,11 @@ try {
 
     $dataDir = Get-QuantDeskDataDir
     if (Test-Path $dataDir) {
-        $safety = Join-Path (Get-QuantDeskHome) ("data-before-restore-" + (Get-Date -Format "yyyyMMdd-HHmm"))
+        $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
+        $safety = Join-Path (Get-QuantDeskHome) ("data-before-restore-" + $stamp)
+        if (Test-Path $safety) {
+            $safety = Join-Path (Get-QuantDeskHome) ("data-before-restore-" + $stamp + "-" + [guid]::NewGuid().ToString("N").Substring(0, 6))
+        }
         Rename-Item -Path $dataDir -NewName (Split-Path $safety -Leaf)
         Write-QuantDeskLog "Moved current data to $safety"
         Write-Host "A safety copy of the previous data was kept at:"

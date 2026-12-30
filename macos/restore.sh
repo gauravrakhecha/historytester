@@ -19,9 +19,14 @@ if qd_docker_ready; then
 fi
 data="$(qd_data)"
 if [ -d "$data" ]; then
-  safety="$(qd_home)/data-before-restore-$(date +%Y%m%d-%H%M)"
+  safety="$(qd_home)/data-before-restore-$(date +%Y%m%d-%H%M%S)"
+  if [ -e "$safety" ]; then
+    safety="${safety}-$$"
+  fi
   mv "$data" "$safety"
   qd_log "Moved current data to ${safety}"
+  echo "A safety copy of the previous data was kept at:"
+  echo "$safety"
 fi
 mkdir -p "$data"
 unzip -q "$zip_path" -d "$data"
