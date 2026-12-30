@@ -1,0 +1,61 @@
+# Never send secrets, user data, or local runtime state into the build context.
+.git
+.gitignore
+.gitattributes
+
+# Virtualenvs and Python caches
+.venv
+venv
+**/__pycache__
+**/*.pyc
+**/*.pyo
+**/*.egg-info
+.pytest_cache
+.mypy_cache
+.ruff_cache
+.tox
+
+# Secrets
+.env
+.env.*
+!.env.example
+*.key
+
+# User / runtime data (anchored so quantdesk/data/ source is kept)
+/data/
+/datalake/
+/strategies/
+/indicator_presets/
+/pine_scripts/
+/plots/
+/backups/
+/services/
+/userdata/
+*.db
+*.db-wal
+*.db-shm
+quantdesk_data.db
+progress.json
+.master_cache/
+.workflow/*.log
+.workflow/*.tmp
+.workflow/*.jsonl
+.workflow/modular.lock
+
+# Local build outputs at the repo root only. Do NOT ignore every dist/ folder:
+# vendored OpenAlgo Charts live in quantdesk/viz/assets/openalgo-charts/dist/.
+/build/
+/dist/
+
+# Tests are not needed in the runtime image
+/tests/
+
+# Launch helpers and docs are not required inside the image
+*.bat
+*.sh
+docs/
+.github/
+
+# OS
+.DS_Store
+Thumbs.db

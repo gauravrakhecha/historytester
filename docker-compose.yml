@@ -1,0 +1,41 @@
+# Desktop / local QuantDesk. Binds Streamlit to localhost only.
+# User data lives in the named volume quantdesk-userdata and survives
+# `docker compose down` and image rebuilds. Do not pass `-v` unless you
+# intend to delete that volume.
+
+services:
+  quantdesk:
+    build: .
+    image: quantdesk:local
+    container_name: quantdesk
+    ports:
+      - "127.0.0.1:8501:8501"
+    volumes:
+      - quantdesk-userdata:/app/userdata
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      QUANTDESK_USERDATA: /app/userdata
+      QUANTDESK_DATA_DIR: /app/userdata/data
+      QUANTDESK_DATALAKE_DIR: /app/userdata/datalake
+      MODULAR_DB_FILE: /app/userdata/quantdesk_data.db
+      UPSTOX_REDIRECT_URI: ${UPSTOX_REDIRECT_URI:-http://localhost:8501}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8501/_stcore/health', timeout=4)",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 45s
+
+volumes:
+  quantdesk-userdata:
