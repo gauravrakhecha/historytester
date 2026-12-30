@@ -1,0 +1,9 @@
+# Developer override: build the image on this machine instead of pulling GHCR.
+# Usage:
+#   docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
+
+services:
+  quantdesk:
+    build: .
+    image: quantdesk:local
+    pull_policy: never

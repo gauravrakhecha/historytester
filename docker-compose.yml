@@ -1,17 +1,21 @@
 # Desktop / local QuantDesk. Binds Streamlit to localhost only.
-# User data lives in the named volume quantdesk-userdata and survives
-# `docker compose down` and image rebuilds. Do not pass `-v` unless you
-# intend to delete that volume.
+# Default: pull the published image. Developers who want to build locally:
+#   docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
+#
+# User data lives in the named volume quantdesk-userdata unless
+# QUANTDESK_HOST_DATA is set to a host folder (the beginner installer does this).
+# Data survives `docker compose down` and image updates. Do not pass `-v`
+# unless you intend to delete the named volume.
 
 services:
   quantdesk:
-    build: .
-    image: quantdesk:local
+    image: ${QUANTDESK_IMAGE:-ghcr.io/gauravrakhecha/quantdesk:latest}
+    pull_policy: ${QUANTDESK_PULL_POLICY:-missing}
     container_name: quantdesk
     ports:
-      - "127.0.0.1:8501:8501"
+      - "127.0.0.1:${QUANTDESK_PORT:-8501}:8501"
     volumes:
-      - quantdesk-userdata:/app/userdata
+      - ${QUANTDESK_HOST_DATA:-quantdesk-userdata}:/app/userdata
     env_file:
       - path: .env
         required: false

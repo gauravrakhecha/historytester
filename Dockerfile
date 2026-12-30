@@ -18,8 +18,11 @@ COPY docker/requirements.lock /build/requirements.lock
 
 RUN python -m venv /opt/venv
 ENV PATH="/opt/venv/bin:${PATH}"
+# pandas-ta 0.4.71b0 pins numba==0.61.2, while vectorbt 1.2.3 needs numba>=0.66.
+# The lock is a complete freeze, so install with --no-deps after pinning both.
 RUN pip install --upgrade pip \
-    && pip install -r /build/requirements.lock
+    && pip install --no-deps -r /build/requirements.lock \
+    && python -c "import vectorbt, pandas_ta; print('vectorbt', vectorbt.__version__)"
 
 
 FROM python:3.12-slim-bookworm AS runtime

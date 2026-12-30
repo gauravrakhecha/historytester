@@ -2,18 +2,13 @@
 setlocal EnableExtensions
 cd /d "%~dp0"
 
-echo ===================================================
-echo   QuantDesk - Stop containers ^(keeps user data^)
-echo ===================================================
-echo.
-
-docker compose stop
-if errorlevel 1 (
-    echo [ERROR] Could not stop QuantDesk. Is Docker Desktop running?
-    pause
-    exit /b 1
+if exist "%USERPROFILE%\QuantDesk\Stop-QuantDesk.ps1" (
+    powershell -NoProfile -ExecutionPolicy Bypass -File "%USERPROFILE%\QuantDesk\Stop-QuantDesk.ps1"
+    if errorlevel 1 pause
+    exit /b %ERRORLEVEL%
 )
 
-echo [SUCCESS] QuantDesk stopped. The userdata volume was not removed.
+echo QuantDesk is not installed yet.
+echo Double-click Install-QuantDesk.bat first.
 pause
-exit /b 0
+exit /b 1

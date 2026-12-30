@@ -9,6 +9,7 @@ PROJECT="qd-env-check"
 CONTAINER="quantdesk-env-check"
 SAVED_KEY="saved-upstox-key-from-volume"
 SAVED_SECRET="saved-upstox-secret-from-volume"
+IMAGE="${QUANTDESK_CHECK_IMAGE:-quantdesk:local}"
 
 cleanup() {
   docker compose -p "$PROJECT" -f "$WORKDIR/docker-compose.yml" --project-directory "$WORKDIR" down --remove-orphans >/dev/null 2>&1 || true
@@ -29,17 +30,24 @@ if grep -E '^[[:space:]]*UPSTOX_API_SECRET=' "$WORKDIR/.env" >/dev/null; then
   exit 1
 fi
 
-python3 - "$WORKDIR/docker-compose.yml" "$ROOT" "$CONTAINER" <<'PY'
+python3 - "$WORKDIR/docker-compose.yml" "$CONTAINER" "$IMAGE" <<'PY'
 from pathlib import Path
 import sys
 
 path = Path(sys.argv[1])
-root = sys.argv[2]
-container = sys.argv[3]
+container = sys.argv[2]
+image = sys.argv[3]
 text = path.read_text(encoding="utf-8")
-text = text.replace("build: .", f"build: {root}")
+text = text.replace(
+    "image: ${QUANTDESK_IMAGE:-ghcr.io/gauravrakhecha/quantdesk:latest}",
+    f"image: {image}",
+)
+text = text.replace(
+    "pull_policy: ${QUANTDESK_PULL_POLICY:-missing}",
+    "pull_policy: never",
+)
 text = text.replace("container_name: quantdesk", f"container_name: {container}")
-text = text.replace("127.0.0.1:8501:8501", "127.0.0.1:18501:8501")
+text = text.replace("127.0.0.1:${QUANTDESK_PORT:-8501}:8501", "127.0.0.1:18501:8501")
 path.write_text(text, encoding="utf-8")
 PY
 

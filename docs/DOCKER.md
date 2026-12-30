@@ -1,19 +1,40 @@
 # QuantDesk in Docker
 
-One image runs QuantDesk on a Windows desktop and on a cloud Linux VPS. The Streamlit app and the `quantdesk/` package are unchanged. Packaging lives in `Dockerfile`, Compose files, launch scripts, and this document.
+One image runs QuantDesk on a Windows desktop, a Mac, and a cloud Linux VPS. The Streamlit app and the `quantdesk/` package are unchanged. Packaging lives in `Dockerfile`, Compose files, launch scripts, and this document.
+
+If you only want to click icons and use the app, start with [QUICKSTART_BEGINNER.md](QUICKSTART_BEGINNER.md). This page is for people who are comfortable with Docker.
 
 The container listens on port **8501**. Desktop Compose publishes that port on **127.0.0.1 only**. The cloud stack puts Caddy in front with HTTPS and HTTP basic authentication. The app can hold broker tokens: **never publish port 8501 on a public interface, and never run the cloud stack without auth**.
+
+## Beginner desktop install
+
+Windows: double-click `Install-QuantDesk.bat`.  
+Mac: double-click `Install-QuantDesk.command`.
+
+Those helpers install Docker Desktop if needed, download the published image, and create desktop icons. They do **not** build the image on the user's machine. Details: [QUICKSTART_BEGINNER.md](QUICKSTART_BEGINNER.md).
+
+## Published image
+
+GitHub Actions builds `ghcr.io/gauravrakhecha/quantdesk` for `linux/amd64` and `linux/arm64` and tags `latest` plus the version in `pyproject.toml`.
+
+The first publish needs the repository owner to set the GHCR package visibility to **public** (GitHub → Packages → quantdesk → Package settings). Until that is done, pulls fail unless the user runs `docker login ghcr.io`.
+
+Compose files pull that image by default. To build locally:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
+```
 
 ## What the image contains
 
 - Python 3.12 slim (`pyproject.toml` requires `>=3.11`)
-- Dependencies pinned in [`docker/requirements.lock`](../docker/requirements.lock), generated from [`requirements.txt`](../requirements.txt) plus the optional extras **Flask** (`quantdesk[openalgo]`) and **PyPortfolioOpt** (`quantdesk[portfolio]`)
-- **vectorbt** is left out on purpose. It installs on linux/amd64 but adds a large numerical stack. Portfolio sweeps already fall back to the NumPy engine when vectorbt is missing
+- Dependencies pinned in [`docker/requirements.lock`](../docker/requirements.lock), generated from [`requirements.txt`](../requirements.txt) plus **Flask**, **PyPortfolioOpt**, and **vectorbt**
+- **vectorbt 1.2.3**, so QuantDesk vector sweeps use `vectorbt.Portfolio.from_signals` instead of the NumPy fallback. `pandas-ta` still pins `numba==0.61.2`, while vectorbt 1.2.3 needs `numba>=0.66`, so the image installs the complete lock with `pip install --no-deps`
 - Vendored OpenAlgo Charts under `quantdesk/viz/assets/openalgo-charts/dist/` (including `openalgo-charts.standalone.js`)
 - A non-root user `quantdesk` (uid **10001**)
 - `HEALTHCHECK` against `http://127.0.0.1:8501/_stcore/health`
 
-On the verification host, `docker images` reported **2.93 GB** (unique layers about 2.79 GB). Reported size varies with the Docker version and storage driver.
+On the verification host, `docker images` reported **3.1 GB** for the linux/amd64 image. The previous image without vectorbt was 2.93 GB. Reported size varies with the Docker version and storage driver.
 
 `.dockerignore` drops `.git`, virtualenvs, caches, `.env*`, logs, `/data/`, `/datalake/`, `*.db`, `progress.json`, `plots/`, `/build/`, and tests. It does **not** drop every `dist/` folder, because the chart bundle lives in `quantdesk/viz/assets/openalgo-charts/dist/`.
 
@@ -65,36 +86,36 @@ The optional OpenAlgo sidecar under `services/openalgo` is **not** persisted by 
 
 ## Desktop setup (Windows)
 
+Beginners should use `Install-QuantDesk.bat`. After that, the desktop **QuantDesk** icon starts the app.
+
+Technical users:
+
 1. Install [Docker Desktop](https://www.docker.com/products/docker-desktop/) and start it.
 2. Optional: copy [`.env.example`](../.env.example) to `.env` only if you need host-level overrides. Leave Upstox and OpenAlgo secret lines commented unless you are setting a real value. Blank `KEY=` lines override keys saved later with **Save to .env**. Compose loads `.env` when the file exists and ignores a missing file.
-3. Double-click `QuantDesk.bat`.
+3. `docker compose pull && docker compose up -d`
 
-`QuantDesk.bat`:
-
-- Checks that Docker is on PATH
-- Starts Docker Desktop if the engine is down, or prints a clear error
-- Runs `docker compose up -d --build` when the `quantdesk:local` image is missing, otherwise `docker compose up -d`
-- Waits for `/_stcore/health`
-- Opens http://localhost:8501
+The beginner installer stores data in `%USERPROFILE%\QuantDesk\data` and writes `%USERPROFILE%\QuantDesk\compose.env`. The default Compose file still uses the named volume `quantdesk-userdata` when `QUANTDESK_HOST_DATA` is unset.
 
 Other Windows helpers (existing `install.bat` / `run.bat` are unchanged):
 
-- `QuantDesk-Update.bat` — rebuild the image and recreate the container; keeps the volume
-- `QuantDesk-Stop.bat` — stop the container; keeps the volume
+- `QuantDesk-Update.bat` — pull the newest image and recreate the container; keeps data
+- `QuantDesk-Stop.bat` — stop the container; keeps data
+- `Backup-QuantDesk.bat` / `Restore-QuantDesk.bat` — dated zip in Documents
 
 macOS / Linux:
 
 ```bash
 chmod +x quantdesk.sh
-./quantdesk.sh          # start
-./quantdesk.sh update   # rebuild, keep data
+./quantdesk.sh          # pull if needed, start
+./quantdesk.sh update   # pull newest image, keep data
 ./quantdesk.sh stop
 ```
 
 Manual equivalent:
 
 ```bash
-docker compose up -d --build
+docker compose pull
+docker compose up -d
 # browser: http://localhost:8501
 ```
 
@@ -167,9 +188,12 @@ Cloud Compose sets `UPSTOX_REDIRECT_URI=https://${QD_DOMAIN}` automatically.
 ### 4. Start
 
 ```bash
-docker compose -f docker-compose.cloud.yml up -d --build
+docker compose -f docker-compose.cloud.yml pull
+docker compose -f docker-compose.cloud.yml up -d
 docker compose -f docker-compose.cloud.yml config   # optional: print the resolved file
 ```
+
+Someone technical should do this cloud setup once. Beginners should use the desktop installer instead.
 
 Open `https://YOUR_DOMAIN`. The browser asks for the basic-auth user and password **before** Streamlit loads. A request with no credentials must receive **401**.
 
@@ -238,13 +262,14 @@ Also export settings JSON from the Settings page if you want a secrets-free copy
 
 ## Updating
 
-Desktop: `QuantDesk-Update.bat` or `./quantdesk.sh update`.
+Desktop: `QuantDesk-Update.bat`, the Mac **Update QuantDesk** icon, or `./quantdesk.sh update`.
 
 Cloud:
 
 ```bash
 git pull
-docker compose -f docker-compose.cloud.yml up -d --build
+docker compose -f docker-compose.cloud.yml pull
+docker compose -f docker-compose.cloud.yml up -d
 ```
 
 Rebuilds replace the image and container. The `quantdesk-userdata` volume stays. Confirm the UI still shows your strategies and data lake after the update.
