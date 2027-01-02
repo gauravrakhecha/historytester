@@ -24,7 +24,20 @@ function Assert-ExitZero($Message) {
 $Version = Read-PyProjectVersion
 $Setup = Join-Path $PSScriptRoot "dist\QuantDesk-Setup-$Version.exe"
 $InstallDir = Join-Path $env:LOCALAPPDATA "Programs\QuantDesk"
-$UserData = Join-Path $env:USERPROFILE "Documents\QuantDesk"
+$UserData = Join-Path ([Environment]::GetFolderPath("MyDocuments")) "QuantDesk"
+
+function Assert-Junction($InstallPath, $UserPath, $Label) {
+    Assert-True (Test-Path $InstallPath) "$Label install path exists"
+    $item = Get-Item -LiteralPath $InstallPath -Force
+    $isReparse = [bool]($item.Attributes -band [IO.FileAttributes]::ReparsePoint)
+    Assert-True $isReparse "$Label is a junction or symlink"
+    $target = $item.Target
+    if ($target -is [array]) { $target = $target[0] }
+    $cleanTarget = ($target -replace '^\\\?\?\\','')
+    $resolvedTarget = [IO.Path]::GetFullPath($cleanTarget)
+    $resolvedUser = [IO.Path]::GetFullPath($UserPath)
+    Assert-True ($resolvedTarget -eq $resolvedUser) "$Label points at $resolvedUser"
+}
 $Py = Join-Path $InstallDir "python\python.exe"
 $Launcher = Join-Path $InstallDir "desktop\launcher.py"
 
@@ -45,6 +58,16 @@ Assert-True (Test-Path $UserData) "User data folder exists at $UserData"
 Assert-True (Test-Path (Join-Path $UserData "strategies")) "Seeded strategies folder"
 $seeded = @(Get-ChildItem (Join-Path $UserData "strategies") -Filter *.json -ErrorAction SilentlyContinue)
 Assert-True ($seeded.Count -gt 0) "Default strategies were seeded"
+
+Write-Host "=== junctions and writes through the install path ==="
+Assert-Junction (Join-Path $InstallDir "strategies") (Join-Path $UserData "strategies") "strategies"
+Assert-Junction (Join-Path $InstallDir "plots") (Join-Path $UserData "plots") "plots"
+$InstallStrategy = Join-Path $InstallDir "strategies\ci.json"
+$InstallPlot = Join-Path $InstallDir "plots\ci-plot.txt"
+Set-Content -Path $InstallStrategy -Value '{"ci":true}' -Encoding utf8
+Set-Content -Path $InstallPlot -Value "ci-plot-marker" -Encoding utf8
+Assert-True (Test-Path (Join-Path $UserData "strategies\ci.json")) "strategies\\ci.json landed in user data"
+Assert-True (Test-Path (Join-Path $UserData "plots\ci-plot.txt")) "plots\\ci-plot.txt landed in user data"
 
 Write-Host "=== seed synthetic dataset for verify_app.py ==="
 $env:PYTHONPATH = $InstallDir
@@ -124,6 +147,8 @@ Assert-True (Test-Path $Marker) "Marker survived upgrade"
 Assert-True ((Get-Content -Raw $Marker) -match "quantdesk-ci-marker") "Marker contents survived upgrade"
 Assert-True ((Get-Content -Raw $EnvFile) -match "ci-saved-key") "Saved .env survived upgrade"
 Assert-True ((Get-Content -Raw $EnvFile) -match "ci-saved-secret") "Saved .env secret survived upgrade"
+Assert-True (Test-Path (Join-Path $UserData "strategies\ci.json")) "strategies\\ci.json survived upgrade"
+Assert-True (Test-Path (Join-Path $UserData "plots\ci-plot.txt")) "plots\\ci-plot.txt survived upgrade"
 
 Write-Host "=== uninstall keeping data ==="
 $Uninstaller = Get-ChildItem $InstallDir -Filter "unins*.exe" | Select-Object -First 1
@@ -134,5 +159,7 @@ Start-Sleep -Seconds 2
 Assert-True (-not (Test-Path (Join-Path $InstallDir "app_main.py"))) "App files removed after uninstall"
 Assert-True (Test-Path $Marker) "User data marker remains after uninstall"
 Assert-True ((Get-Content -Raw $EnvFile) -match "ci-saved-key") "Saved .env remains after uninstall"
+Assert-True (Test-Path (Join-Path $UserData "strategies\ci.json")) "strategies\\ci.json remains after uninstall"
+Assert-True (Test-Path (Join-Path $UserData "plots\ci-plot.txt")) "plots\\ci-plot.txt remains after uninstall"
 
 Write-Host "ALL WINDOWS DESKTOP SMOKE STEPS PASSED"

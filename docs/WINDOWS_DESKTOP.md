@@ -12,7 +12,9 @@ QuantDesk opens in its own window on your computer.
 
 ## Install
 
-1. Download **QuantDesk-Setup.exe** (or `QuantDesk-Setup-10.4.0.exe`) from the GitHub Release or from the latest Windows desktop workflow run.
+1. Download **QuantDesk-Setup.exe**.
+   - Until the first GitHub Release exists, open the repository on GitHub, click **Actions**, open the latest **Windows desktop installer** run, and download the **QuantDesk-Setup-10.4.0** artifact.
+   - After a release tag such as `v10.4.1` is pushed, the installer is also attached to that GitHub Release.
 2. Double-click the file.
 3. If Windows SmartScreen says the PC was protected, click **More info**, then **Run anyway**. The installer is not code-signed yet, so Windows shows this warning.
 4. Click **Next**, then **Next**, then **Finish**. You do not need to allow administrator changes.
@@ -69,7 +71,7 @@ The usual Upstox redirect URI is:
 
 `http://localhost:8501`
 
-QuantDesk uses port 8501 when that port is free. If another program is already using 8501, QuantDesk picks the next free port. In that case, set the Upstox redirect URI to `http://localhost:PORT` using the port shown in the log, or close the other program and open QuantDesk again.
+QuantDesk uses port 8501. If another program is already using 8501, QuantDesk asks you to close that program and open QuantDesk again. Upstox login expects `http://localhost:8501`.
 
 ## Troubleshooting
 

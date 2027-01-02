@@ -40,6 +40,8 @@ DEFAULT_PORT = 8501
 HEALTH_PATH = "/_stcore/health"
 IDLE_SECONDS = 90
 STATE_NAME = "state.json"
+WATCHER_NAME = "watcher.pid"
+_JOB_HANDLE = None
 
 
 def _python_exe() -> Path:
@@ -51,6 +53,10 @@ def _python_exe() -> Path:
 
 def _state_path() -> Path:
     return runtime_dir() / STATE_NAME
+
+
+def _watcher_path() -> Path:
+    return runtime_dir() / WATCHER_NAME
 
 
 def _log_path() -> Path:
@@ -96,7 +102,9 @@ def read_state() -> dict:
 
 
 def write_state(data: dict) -> None:
-    _state_path().write_text(json.dumps(data, indent=2), encoding="utf-8")
+    current = read_state()
+    current.update(data)
+    _state_path().write_text(json.dumps(current, indent=2), encoding="utf-8")
 
 
 def clear_state() -> None:
@@ -118,6 +126,33 @@ def pid_alive(pid: int | None) -> bool:
             return True
         except OSError:
             return False
+
+
+def _cmdline_text(pid: int) -> str:
+    try:
+        import psutil
+
+        proc = psutil.Process(pid)
+        parts = proc.cmdline() or []
+        exe = ""
+        try:
+            exe = proc.exe() or ""
+        except psutil.Error:
+            pass
+        return " ".join([exe, *parts]).lower()
+    except Exception:
+        return ""
+
+
+def is_quantdesk_server(pid: int | None) -> bool:
+    if not pid or not pid_alive(pid):
+        return False
+    text = _cmdline_text(int(pid))
+    install = str(APP_ROOT).lower()
+    python_dir = str(APP_ROOT / "python").lower()
+    if install not in text and python_dir not in text:
+        return False
+    return "streamlit" in text or "app_main.py" in text
 
 
 def port_free(port: int) -> bool:
@@ -148,29 +183,46 @@ def wait_for_health(port: int, seconds: int = 90) -> bool:
     return False
 
 
-def pick_port(preferred: int = DEFAULT_PORT) -> int:
+def listener_pid(port: int) -> int | None:
+    try:
+        import psutil
+    except Exception:
+        return None
+    try:
+        for conn in psutil.net_connections(kind="tcp"):
+            if (
+                conn.laddr
+                and conn.laddr.port == port
+                and conn.status == "LISTEN"
+                and conn.pid
+            ):
+                return int(conn.pid)
+    except (psutil.Error, PermissionError):
+        return None
+    return None
+
+
+def port_held_by_quantdesk(port: int) -> bool:
+    pid = listener_pid(port)
+    if pid and is_quantdesk_server(pid):
+        return True
     state = read_state()
-    saved = int(state.get("port") or 0)
-    if saved and health_ok(saved) and pid_alive(state.get("pid")):
-        return saved
-    if health_ok(preferred) and pid_alive(state.get("pid")):
-        return preferred
-    if port_free(preferred):
-        return preferred
-    for port in range(preferred + 1, preferred + 50):
-        if port_free(port):
-            return port
-    raise RuntimeError("No free localhost port was found for QuantDesk.")
+    return bool(
+        int(state.get("port") or 0) == port
+        and is_quantdesk_server(state.get("pid"))
+        and health_ok(port)
+    )
 
 
 def already_running() -> tuple[int, int] | None:
     state = read_state()
     pid = state.get("pid")
     port = int(state.get("port") or 0)
-    if port and health_ok(port) and pid_alive(pid):
+    if port and health_ok(port) and is_quantdesk_server(pid):
         return int(pid), port
-    if health_ok(DEFAULT_PORT) and pid_alive(pid) and int(state.get("port") or 0) == DEFAULT_PORT:
-        return int(pid), DEFAULT_PORT
+    listen = listener_pid(DEFAULT_PORT)
+    if listen and is_quantdesk_server(listen) and health_ok(DEFAULT_PORT):
+        return int(listen), DEFAULT_PORT
     return None
 
 
@@ -189,6 +241,83 @@ def _streamlit_env(userdata: Path) -> dict:
     env.setdefault("PYTHONIOENCODING", "utf-8")
     Path(env["NUMBA_CACHE_DIR"]).mkdir(parents=True, exist_ok=True)
     return env
+
+
+def _assign_kill_on_close_job(pid: int) -> None:
+    """If this launcher is killed, Windows closes the job and the server exits."""
+    global _JOB_HANDLE
+    if os.name != "nt":
+        return
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    job_object_extended_limit_information = 9
+    job_object_limit_kill_on_job_close = 0x2000
+    process_set_quota = 0x0100
+    process_terminate = 0x0001
+    process_set_information = 0x0200
+
+    class JOBOBJECT_BASIC_LIMIT_INFORMATION(ctypes.Structure):
+        _fields_ = [
+            ("PerProcessUserTimeLimit", ctypes.c_int64),
+            ("PerJobUserTimeLimit", ctypes.c_int64),
+            ("LimitFlags", wintypes.DWORD),
+            ("MinimumWorkingSetSize", ctypes.c_size_t),
+            ("MaximumWorkingSetSize", ctypes.c_size_t),
+            ("ActiveProcessLimit", wintypes.DWORD),
+            ("Affinity", ctypes.c_size_t),
+            ("PriorityClass", wintypes.DWORD),
+            ("SchedulingClass", wintypes.DWORD),
+        ]
+
+    class IO_COUNTERS(ctypes.Structure):
+        _fields_ = [
+            ("ReadOperationCount", ctypes.c_uint64),
+            ("WriteOperationCount", ctypes.c_uint64),
+            ("OtherOperationCount", ctypes.c_uint64),
+            ("ReadTransferCount", ctypes.c_uint64),
+            ("WriteTransferCount", ctypes.c_uint64),
+            ("OtherTransferCount", ctypes.c_uint64),
+        ]
+
+    class JOBOBJECT_EXTENDED_LIMIT_INFORMATION(ctypes.Structure):
+        _fields_ = [
+            ("BasicLimitInformation", JOBOBJECT_BASIC_LIMIT_INFORMATION),
+            ("IoInfo", IO_COUNTERS),
+            ("ProcessMemoryLimit", ctypes.c_size_t),
+            ("JobMemoryLimit", ctypes.c_size_t),
+            ("PeakProcessMemoryUsed", ctypes.c_size_t),
+            ("PeakJobMemoryUsed", ctypes.c_size_t),
+        ]
+
+    handle = kernel32.CreateJobObjectW(None, None)
+    if not handle:
+        return
+    info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
+    info.BasicLimitInformation.LimitFlags = job_object_limit_kill_on_job_close
+    if not kernel32.SetInformationJobObject(
+        handle,
+        job_object_extended_limit_information,
+        ctypes.byref(info),
+        ctypes.sizeof(info),
+    ):
+        kernel32.CloseHandle(handle)
+        return
+    proc = kernel32.OpenProcess(
+        process_set_quota | process_terminate | process_set_information,
+        False,
+        pid,
+    )
+    if not proc:
+        kernel32.CloseHandle(handle)
+        return
+    assigned = kernel32.AssignProcessToJobObject(handle, proc)
+    kernel32.CloseHandle(proc)
+    if not assigned:
+        kernel32.CloseHandle(handle)
+        return
+    _JOB_HANDLE = handle
 
 
 def start_server(port: int, userdata: Path, detach: bool) -> subprocess.Popen:
@@ -221,12 +350,17 @@ def start_server(port: int, userdata: Path, detach: bool) -> subprocess.Popen:
         kwargs["close_fds"] = False
     proc = subprocess.Popen(cmd, **kwargs)
     write_state({"pid": proc.pid, "port": port, "userdata": str(userdata)})
+    if not detach:
+        _assign_kill_on_close_job(proc.pid)
     log(f"Started Streamlit pid={proc.pid} port={port}")
     return proc
 
 
 def stop_pid(pid: int | None) -> None:
     if not pid:
+        return
+    if not is_quantdesk_server(pid):
+        log(f"Refusing to stop pid {pid}: not a QuantDesk Streamlit process")
         return
     try:
         import psutil
@@ -284,12 +418,18 @@ def stop_edge_profile(profile: Path) -> None:
 def stop_server() -> None:
     state = read_state()
     stop_pid(state.get("pid"))
+    listen = listener_pid(int(state.get("port") or DEFAULT_PORT))
+    if listen and listen != state.get("pid"):
+        stop_pid(listen)
     profile = runtime_dir() / "edge-profile"
     stop_edge_profile(profile)
     userdata = Path(state["userdata"]) if state.get("userdata") else None
     if userdata:
         copy_install_files_back(APP_ROOT, userdata)
     clear_state()
+    watcher = _watcher_path()
+    if watcher.exists():
+        watcher.unlink()
     log("Stopped QuantDesk")
 
 
@@ -365,6 +505,33 @@ def port_has_clients(port: int) -> bool:
     return False
 
 
+def watcher_alive() -> bool:
+    path = _watcher_path()
+    if not path.is_file():
+        return False
+    try:
+        pid = int(path.read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return False
+    return pid_alive(pid)
+
+
+def claim_watcher() -> None:
+    _watcher_path().write_text(str(os.getpid()), encoding="utf-8")
+
+
+def release_watcher() -> None:
+    path = _watcher_path()
+    if not path.is_file():
+        return
+    try:
+        pid = int(path.read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        pid = None
+    if pid in (None, os.getpid()):
+        path.unlink()
+
+
 def watch_until_closed(port: int, mode: str, userdata: Path) -> None:
     idle_since = None
     edge_seen = False
@@ -372,7 +539,7 @@ def watch_until_closed(port: int, mode: str, userdata: Path) -> None:
     started = time.time()
     while True:
         state = read_state()
-        if not health_ok(port, timeout=1.5) and not pid_alive(state.get("pid")):
+        if not health_ok(port, timeout=1.5) and not is_quantdesk_server(state.get("pid")):
             break
         sync_copied_files(APP_ROOT, userdata)
         if mode == "edge":
@@ -380,7 +547,6 @@ def watch_until_closed(port: int, mode: str, userdata: Path) -> None:
             if running:
                 edge_seen = True
             elif edge_seen or (time.time() - started) > 20:
-                # Give Edge a moment to spawn helper processes on first launch.
                 time.sleep(2)
                 if not edge_profile_running(profile):
                     break
@@ -415,15 +581,25 @@ def run_interactive(headless: bool, no_browser: bool) -> int:
             print(f"http://127.0.0.1:{port}")
             return 0
         mode = open_app_window(port)
-        watch_until_closed(port, mode, userdata)
+        if watcher_alive():
+            log("Another QuantDesk window watcher is already running")
+            return 0
+        claim_watcher()
+        try:
+            watch_until_closed(port, mode, userdata)
+        finally:
+            release_watcher()
         return 0
 
-    port = pick_port(DEFAULT_PORT)
-    if port != DEFAULT_PORT:
-        log(
-            f"Port {DEFAULT_PORT} was busy; using {port}. "
-            f"Set the Upstox redirect URI to http://localhost:{port} if you log in."
+    if not port_free(DEFAULT_PORT) and not port_held_by_quantdesk(DEFAULT_PORT):
+        alert(
+            "QuantDesk needs port 8501, but another program is already using it.\n\n"
+            "Close that program, then open QuantDesk again.\n\n"
+            "Upstox login expects http://localhost:8501."
         )
+        return 1
+
+    port = DEFAULT_PORT
     proc = start_server(port, userdata, detach=headless)
     if not wait_for_health(port):
         stop_server()
@@ -436,7 +612,11 @@ def run_interactive(headless: bool, no_browser: bool) -> int:
     if headless or no_browser:
         return 0
     mode = open_app_window(port)
-    watch_until_closed(port, mode, userdata)
+    claim_watcher()
+    try:
+        watch_until_closed(port, mode, userdata)
+    finally:
+        release_watcher()
     if proc.poll() is None:
         stop_pid(proc.pid)
     return 0

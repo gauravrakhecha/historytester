@@ -71,7 +71,15 @@ begin
   PythonExe := ExpandConstant('{app}\python\python.exe');
   Script := ExpandConstant('{app}\desktop\launcher.py');
   if FileExists(PythonExe) and FileExists(Script) then
-    Exec(PythonExe, '"' + Script + '" --prepare-upgrade', ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  begin
+    if not Exec(PythonExe, '"' + Script + '" --prepare-upgrade', ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+    begin
+      Result := 'QuantDesk could not prepare the upgrade. Close QuantDesk, then run Setup again.';
+      exit;
+    end;
+    if ResultCode <> 0 then
+      Result := 'QuantDesk could not prepare the upgrade (exit code ' + IntToStr(ResultCode) + '). Close QuantDesk, then run Setup again.';
+  end;
 end;
 
 function InitializeUninstall(): Boolean;
