@@ -6,7 +6,6 @@ The server stops only from Stop QuantDesk, uninstall/upgrade, or idle shutdown.
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import socket
 import subprocess
@@ -25,6 +24,12 @@ if str(DESKTOP_DIR) not in sys.path:
 if str(APP_ROOT) not in sys.path:
     sys.path.insert(0, str(APP_ROOT))
 
+from server_lock import (  # noqa: E402
+    clear_server_meta,
+    read_server_meta,
+    server_lock_held,
+    write_server_meta,
+)
 from userdata import (  # noqa: E402
     copy_install_files_back,
     prepare_userdata,
@@ -36,6 +41,7 @@ CREATE_NO_WINDOW = 0x08000000
 CREATE_NEW_PROCESS_GROUP = 0x00000200
 DETACHED_PROCESS = 0x00000008
 DEFAULT_PORT = 8501
+PORT_SCAN_END = 8549
 HEALTH_PATH = "/_stcore/health"
 HEALTH_WAIT_SECONDS = 90
 STATE_NAME = "state.json"
@@ -49,6 +55,10 @@ def _python_exe() -> Path:
     if candidate.is_file():
         return candidate
     return Path(sys.executable)
+
+
+def _state_path() -> Path:
+    return runtime_dir() / STATE_NAME
 
 
 def _state_path() -> Path:
@@ -88,28 +98,17 @@ def alert(message: str, error: bool = True) -> None:
 
 
 def read_state() -> dict:
-    path = _state_path()
-    if not path.is_file():
-        return {}
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return {}
+    return read_server_meta()
 
 
 def write_state(data: dict) -> None:
     current = read_state()
     current.update(data)
-    path = _state_path()
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(current, indent=2), encoding="utf-8")
-    os.replace(tmp, path)
+    write_server_meta(current)
 
 
 def clear_state() -> None:
-    path = _state_path()
-    if path.exists():
-        path.unlink()
+    clear_server_meta()
 
 
 def pid_alive(pid: int | None) -> bool:
@@ -183,18 +182,40 @@ def _resolved_arg(pid: int, arg: str) -> Path | None:
         return raw
 
 
-def is_quantdesk_server(pid: int | None) -> bool:
-    if not pid or not pid_alive(pid):
-        return False
-    exe = _process_exe(int(pid))
-    if exe is None or _norm(exe.resolve()) not in _embedded_python_paths():
-        return False
+def cmdline_is_this_server(pid: int) -> bool | None:
+    """True/False if cmdline can be read; None if it cannot be verified."""
+    args = _cmdline_args(pid)
+    if not args:
+        return None
     expected = _norm((DESKTOP_DIR / "server.py").resolve())
-    for arg in _cmdline_args(int(pid)):
-        resolved = _resolved_arg(int(pid), arg)
+    for arg in args:
+        resolved = _resolved_arg(pid, arg)
         if resolved is not None and _norm(resolved) == expected:
             return True
+        if expected in _norm(arg) or str(DESKTOP_DIR / "server.py") in arg:
+            return True
     return False
+
+
+def classify_pid(pid: int | None) -> str:
+    """Return ours, foreign, dead, or unverifiable."""
+    if not pid or not pid_alive(pid):
+        return "dead"
+    cmdline = cmdline_is_this_server(int(pid))
+    exe = _process_exe(int(pid))
+    if cmdline is True:
+        if exe is None:
+            return "ours"
+        if _norm(exe.resolve()) in _embedded_python_paths():
+            return "ours"
+        return "foreign"
+    if cmdline is False:
+        return "foreign"
+    return "unverifiable"
+
+
+def is_quantdesk_server(pid: int | None) -> bool:
+    return classify_pid(pid) == "ours"
 
 
 def port_free(port: int) -> bool:
@@ -246,31 +267,36 @@ def listener_pid(port: int) -> int | None:
     return None
 
 
-def existing_quantdesk_server() -> tuple[int, int] | None:
-    state = read_state()
-    pid = state.get("pid")
-    port = int(state.get("port") or DEFAULT_PORT)
-    if is_quantdesk_server(pid):
-        return int(pid), port
-    saved_port = int(state.get("port") or DEFAULT_PORT)
-    listen = listener_pid(saved_port)
-    if listen and is_quantdesk_server(listen):
-        return int(listen), saved_port
-    if saved_port != DEFAULT_PORT:
-        listen = listener_pid(DEFAULT_PORT)
+def _scan_server_listeners() -> tuple[int, int] | None:
+    for port in range(DEFAULT_PORT, PORT_SCAN_END + 1):
+        listen = listener_pid(port)
         if listen and is_quantdesk_server(listen):
-            return int(listen), DEFAULT_PORT
+            return int(listen), port
     return None
 
 
+def existing_quantdesk_server() -> tuple[int, int] | None:
+    meta = read_state()
+    pid = meta.get("pid")
+    port = int(meta.get("port") or 0)
+    if server_lock_held():
+        if pid and classify_pid(pid) == "ours":
+            return int(pid), port or DEFAULT_PORT
+        scanned = _scan_server_listeners()
+        if scanned:
+            return scanned
+        if pid and pid_alive(pid) and port:
+            return int(pid), port
+        return None
+    if pid and is_quantdesk_server(pid):
+        return int(pid), port or DEFAULT_PORT
+    return _scan_server_listeners()
+
+
 def pick_port() -> int:
-    state = read_state()
-    saved = int(state.get("port") or 0)
-    if saved and (port_free(saved) or port_held_by_quantdesk(saved)):
-        return saved
     if port_free(DEFAULT_PORT) or port_held_by_quantdesk(DEFAULT_PORT):
         return DEFAULT_PORT
-    for port in range(DEFAULT_PORT + 1, DEFAULT_PORT + 50):
+    for port in range(DEFAULT_PORT + 1, PORT_SCAN_END + 1):
         if port_free(port):
             return port
     raise RuntimeError("No free localhost port was found for QuantDesk.")
@@ -278,10 +304,7 @@ def pick_port() -> int:
 
 def port_held_by_quantdesk(port: int) -> bool:
     pid = listener_pid(port)
-    if pid and is_quantdesk_server(pid):
-        return True
-    state = read_state()
-    return int(state.get("port") or 0) == port and is_quantdesk_server(state.get("pid"))
+    return bool(pid and is_quantdesk_server(pid))
 
 
 def _kernel32():
@@ -390,8 +413,14 @@ def start_server(port: int, userdata: Path) -> subprocess.Popen:
 def stop_pid(pid: int | None) -> bool:
     if not pid:
         return True
-    if not is_quantdesk_server(pid):
-        log(f"Refusing to stop pid {pid}: not a QuantDesk server process")
+    status = classify_pid(pid)
+    if status == "dead":
+        return True
+    if status != "ours":
+        log(f"Refusing to stop pid {pid}: {status}")
+        return False
+    if classify_pid(pid) != "ours":
+        log(f"Refusing to stop pid {pid}: identity changed before kill")
         return False
     try:
         import psutil
@@ -431,21 +460,48 @@ def stop_pid(pid: int | None) -> bool:
     return not pid_alive(pid)
 
 
+def _candidate_pids() -> list[int]:
+    found: list[int] = []
+    meta = read_state()
+    pid = meta.get("pid")
+    if pid:
+        found.append(int(pid))
+    for port in range(DEFAULT_PORT, PORT_SCAN_END + 1):
+        listen = listener_pid(port)
+        if listen:
+            found.append(int(listen))
+    unique: list[int] = []
+    for item in found:
+        if item not in unique:
+            unique.append(item)
+    return unique
+
+
 def stop_server() -> bool:
     state = read_state()
     ok = True
-    pid = state.get("pid")
     stopped: set[int] = set()
-    if pid and pid_alive(pid) and is_quantdesk_server(pid):
-        ok = stop_pid(pid) and ok
-        stopped.add(int(pid))
-    ports = {int(state.get("port") or DEFAULT_PORT), DEFAULT_PORT}
-    for port in ports:
-        listen = listener_pid(port)
-        if listen and listen not in stopped and is_quantdesk_server(listen):
-            ok = stop_pid(listen) and ok
-            stopped.add(int(listen))
-    if not ok:
+    lock_held = server_lock_held()
+    recorded = state.get("pid")
+    if recorded and pid_alive(recorded):
+        status = classify_pid(recorded)
+        if status == "unverifiable":
+            log(f"Stop failed; recorded pid {recorded} cannot be verified")
+            return False
+        if status == "ours":
+            ok = stop_pid(recorded) and ok
+            stopped.add(int(recorded))
+    for pid in _candidate_pids():
+        if pid in stopped or not pid_alive(pid):
+            continue
+        status = classify_pid(pid)
+        if status == "ours":
+            ok = stop_pid(pid) and ok
+            stopped.add(pid)
+        elif status == "unverifiable" and lock_held:
+            log(f"Stop failed; locked pid {pid} cannot be verified")
+            return False
+    if not ok or server_lock_held():
         log("Stop failed; leaving the state file in place")
         return False
     userdata = Path(state["userdata"]) if state.get("userdata") else None
@@ -514,6 +570,11 @@ def run_interactive(headless: bool, no_browser: bool, stub_browser: bool) -> int
         if existing:
             _pid, port = existing
             log(f"QuantDesk server pid={_pid} is starting or running on port {port}")
+        elif server_lock_held():
+            error = (
+                "QuantDesk is already running, but this window could not find it.\n\n"
+                f"See the log file:\n{_log_path()}"
+            )
         else:
             port = pick_port()
             if port != DEFAULT_PORT:

@@ -249,20 +249,44 @@ def _sqlite_backup(src_path: Path, dst_path: Path) -> None:
         src.close()
 
 
-def _sqlite_integrity_ok(path: Path) -> bool:
+class UserDatabaseError(RuntimeError):
+    """The user database exists but cannot be opened or read."""
+
+
+def _user_db_status(path: Path) -> str:
+    """Return missing, ok, invalid, or unreadable."""
     import sqlite3
 
-    if not path.exists() or path.stat().st_size == 0:
-        return False
+    if not path.exists():
+        return "missing"
+    try:
+        size = path.stat().st_size
+        with path.open("rb") as handle:
+            handle.read(16)
+    except OSError:
+        return "unreadable"
+    if size == 0:
+        return "invalid"
     try:
         conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
         try:
             row = conn.execute("PRAGMA integrity_check").fetchone()
-            return bool(row) and row[0] == "ok"
         finally:
             conn.close()
-    except Exception:
-        return False
+    except sqlite3.DatabaseError as exc:
+        message = str(exc).lower()
+        if "not a database" in message:
+            return "invalid"
+        return "unreadable"
+    except OSError:
+        return "unreadable"
+    if not row or row[0] != "ok":
+        return "invalid"
+    return "ok"
+
+
+def _sqlite_integrity_ok(path: Path) -> bool:
+    return _user_db_status(path) == "ok"
 
 
 def _cleanup_migrating_files(userdata: Path) -> None:
@@ -302,7 +326,14 @@ def migrate_install_db_once(app_root: Path, userdata: Path) -> None:
     user_db = userdata / "quantdesk_data.db"
     install_db = app_root / "quantdesk_data.db"
     _cleanup_migrating_files(userdata)
-    if user_db.exists() and not _sqlite_integrity_ok(user_db):
+    status = _user_db_status(user_db)
+    if status == "unreadable":
+        raise UserDatabaseError(
+            "QuantDesk cannot read your saved database.\n\n"
+            f"{user_db}\n\n"
+            "Close any program that is using that file, then open QuantDesk again."
+        )
+    if status == "invalid":
         _move_invalid_user_db(user_db, userdata)
     if user_db.exists() or not _is_regular_file(install_db):
         return
@@ -496,6 +527,8 @@ def prepare_userdata(app_root: Path) -> Path:
         _try_prepare(app_root, preferred)
         save_userdata_path(preferred)
         userdata = preferred
+    except UserDatabaseError:
+        raise
     except OSError:
         fallback = fallback_userdata_dir()
         if preferred.resolve() == fallback.resolve():

@@ -100,6 +100,7 @@ Copy-Item (Join-Path $RepoRoot "assets\quantdesk.ico") (Join-Path $Staging "asse
 New-Item -ItemType Directory -Force -Path (Join-Path $Staging "desktop") | Out-Null
 Copy-Item (Join-Path $PSScriptRoot "launcher.py") (Join-Path $Staging "desktop\launcher.py")
 Copy-Item (Join-Path $PSScriptRoot "server.py") (Join-Path $Staging "desktop\server.py")
+Copy-Item (Join-Path $PSScriptRoot "server_lock.py") (Join-Path $Staging "desktop\server_lock.py")
 Copy-Item (Join-Path $PSScriptRoot "userdata.py") (Join-Path $Staging "desktop\userdata.py")
 Copy-Item (Join-Path $PSScriptRoot "seed_defaults.py") (Join-Path $Staging "desktop\seed_defaults.py")
 

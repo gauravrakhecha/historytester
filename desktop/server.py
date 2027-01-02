@@ -2,6 +2,8 @@
 
 Runs Streamlit in this process so the wrapper can read Streamlit's active
 session count. If that count is unavailable, idle shutdown is skipped.
+The process holds an exclusive lock for its whole life so only one server
+can run.
 """
 from __future__ import annotations
 
@@ -13,6 +15,11 @@ from pathlib import Path
 
 DESKTOP_DIR = Path(__file__).resolve().parent
 APP_ROOT = DESKTOP_DIR.parent
+if str(DESKTOP_DIR) not in sys.path:
+    sys.path.insert(0, str(DESKTOP_DIR))
+
+from server_lock import acquire_server_lock, write_server_meta  # noqa: E402
+
 IDLE_SECONDS = 30 * 60
 POLL_SECONDS = 15
 
@@ -48,7 +55,16 @@ def _idle_watch() -> None:
 
 
 def main() -> None:
+    if not acquire_server_lock():
+        raise SystemExit(0)
     port = os.environ.get("QUANTDESK_PORT", "8501")
+    write_server_meta(
+        {
+            "pid": os.getpid(),
+            "port": int(port),
+            "userdata": os.environ.get("QUANTDESK_USERDATA", ""),
+        }
+    )
     sys.argv = [
         "streamlit",
         "run",

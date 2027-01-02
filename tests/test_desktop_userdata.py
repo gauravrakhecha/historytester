@@ -229,6 +229,73 @@ def test_failed_conflict_move_keeps_source_and_skips_junction(copy_fallback, mon
     assert (user / "strategies" / "mine.json").read_text(encoding="utf-8") == '{"user":true}'
 
 
+def test_unreadable_user_db_is_left_in_place(copy_fallback):
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
+        pytest.skip("root can still read chmod 000 files")
+    app_root = copy_fallback / "app"
+    app_root.mkdir()
+    user = copy_fallback / "userdata"
+    user.mkdir()
+    user_db = user / "quantdesk_data.db"
+    holder = _make_wal_db(user_db, "keep-user")
+    holder.close()
+    install_holder = _make_wal_db(app_root / "quantdesk_data.db", "install-row")
+    install_holder.close()
+    user_db.chmod(0)
+    try:
+        with pytest.raises(userdata.UserDatabaseError):
+            userdata.migrate_install_db_once(app_root, user)
+        assert user_db.exists()
+        assert not list((user / "backups").glob("quantdesk_data.db.invalid-*"))
+        assert (app_root / "quantdesk_data.db").exists()
+    finally:
+        user_db.chmod(0o644)
+
+
+def test_io_error_user_db_is_left_in_place(copy_fallback, monkeypatch):
+    app_root = copy_fallback / "app"
+    app_root.mkdir()
+    user = copy_fallback / "userdata"
+    user.mkdir()
+    user_db = user / "quantdesk_data.db"
+    holder = _make_wal_db(user_db, "keep-user")
+    holder.close()
+    real_open = Path.open
+
+    def boom(self, *args, **kwargs):
+        if self == user_db:
+            raise OSError("simulated I/O error")
+        return real_open(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", boom)
+    with pytest.raises(userdata.UserDatabaseError):
+        userdata.migrate_install_db_once(app_root, user)
+    assert user_db.exists()
+    assert not list((user / "backups").glob("quantdesk_data.db.invalid-*"))
+
+
+def test_corrupt_user_db_is_moved_aside(copy_fallback):
+    app_root = copy_fallback / "app"
+    app_root.mkdir()
+    user = copy_fallback / "userdata"
+    user.mkdir()
+    (user / "quantdesk_data.db").write_bytes(b"this is not a sqlite database")
+    holder = _make_wal_db(app_root / "quantdesk_data.db", "from-install")
+    try:
+        userdata.migrate_install_db_once(app_root, user)
+        dest = sqlite3.connect(str(user / "quantdesk_data.db"))
+        try:
+            value = dest.execute("SELECT value FROM settings WHERE key='note'").fetchone()[0]
+        finally:
+            dest.close()
+        assert value == "from-install"
+        backups = list((user / "backups").glob("quantdesk_data.db.invalid-*"))
+        assert len(backups) == 1
+        assert backups[0].read_bytes() == b"this is not a sqlite database"
+    finally:
+        holder.close()
+
+
 def test_is_link_detects_broken_symlink(tmp_path):
     target = tmp_path / "missing-target"
     link = tmp_path / "broken-link"

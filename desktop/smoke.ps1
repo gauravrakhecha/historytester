@@ -159,6 +159,32 @@ try {
     Pop-Location
 }
 
+Write-Host "=== fallback port survives a deleted state file ==="
+& $Py $Launcher --stop
+Start-Sleep -Seconds 2
+$Dummy = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 8501)
+$Dummy.Start()
+try {
+    & $Py $Launcher --headless --no-browser
+    Assert-ExitZero "Launch with 8501 occupied exit code 0"
+    $state = Get-Content -Raw $statePath | ConvertFrom-Json
+    $fallbackPort = [int]$state.port
+    Assert-True ($fallbackPort -ne 8501) "Fallback port is not 8501"
+    $healthFallback = Invoke-WebRequest -Uri "http://127.0.0.1:$fallbackPort/_stcore/health" -UseBasicParsing -TimeoutSec 10
+    Assert-True ($healthFallback.StatusCode -eq 200) "Health on fallback port HTTP 200"
+    Remove-Item -Force $statePath
+    & $Py $Launcher --headless --no-browser
+    Assert-ExitZero "Launch after deleting state.json exit code 0"
+    $servers = @(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine -like "*desktop\server.py*" })
+    Assert-True ($servers.Count -eq 1) "Exactly one QuantDesk server after deleted state relaunch"
+    & $Py $Launcher --stop
+    Start-Sleep -Seconds 2
+    $serversAfter = @(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine -like "*desktop\server.py*" })
+    Assert-True ($serversAfter.Count -eq 0) "Stop left no QuantDesk server running"
+} finally {
+    $Dummy.Stop()
+}
+
 Write-Host "=== already-running reopen does not start a second server ==="
 & $Py $Launcher --headless --no-browser
 Assert-ExitZero "Headless relaunch exit code 0"
