@@ -1,0 +1,5 @@
+QuantDesk will be installed for your Windows user only. You do not need administrator rights, and you do not need Docker.
+
+Your downloads, strategies, and saved keys are stored outside the program folder, usually in Documents\QuantDesk. Updating or uninstalling QuantDesk keeps that folder unless you choose to delete it.
+
+The installer is not code-signed. If Windows SmartScreen appears, click More info, then Run anyway.

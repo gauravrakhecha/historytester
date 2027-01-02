@@ -40,6 +40,11 @@ build/
 dist/
 *.egg-info/
 
+# --- Windows desktop installer build output ---
+/desktop/staging/
+/desktop/dist/
+/desktop/cache/
+
 # --- os ---
 .DS_Store
 Thumbs.db

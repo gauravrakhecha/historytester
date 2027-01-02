@@ -1,0 +1,7 @@
+# Relocatable CPython used by the Windows desktop installer.
+# Matches pyproject.toml requires-python (>=3.11); 3.12 is the project's audit version.
+version=3.12.16
+release=20261215
+filename=cpython-3.12.16+20261215-x86_64-pc-windows-msvc-install_only.tar.gz
+url=https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.12.16%2B20261215-x86_64-pc-windows-msvc-install_only.tar.gz
+sha256=b5bd28026facbca690b9bd546d98e638a1fa9351298de0896f0d31073c4e7a81

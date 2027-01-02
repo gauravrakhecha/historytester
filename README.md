@@ -4,7 +4,7 @@ QuantDesk is a local Python research terminal for Indian equities, indices, futu
 
 QuantDesk owns research, data, backtesting, optimization, and the Streamlit UI. OpenAlgo owns broker login and order routing. QuantDesk does not import the OpenAlgo package. It talks to a local OpenAlgo server over HTTP `POST /api/v1`.
 
-**Start here if you just want to use the app:** [5-minute beginner setup](docs/QUICKSTART_BEGINNER.md)
+**Start here if you just want to use the app:** [Windows desktop installer](docs/WINDOWS_DESKTOP.md) · [5-minute beginner setup](docs/QUICKSTART_BEGINNER.md)
 
 **Also useful:** [end-to-end walkthrough](docs/WALKTHROUGH.md) · [Docker desktop and VPS](docs/DOCKER.md) · [v10.4.0 release notes](docs/RELEASE_NOTES_v10_4.md) · [changelog](CHANGELOG.md)
 
