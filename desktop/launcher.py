@@ -38,10 +38,14 @@ CREATE_NEW_PROCESS_GROUP = 0x00000200
 DETACHED_PROCESS = 0x00000008
 DEFAULT_PORT = 8501
 HEALTH_PATH = "/_stcore/health"
+HEALTH_WAIT_SECONDS = 90
 IDLE_SECONDS = 90
 STATE_NAME = "state.json"
 WATCHER_NAME = "watcher.pid"
+MUTEX_NAME = "Local\\QuantDeskLauncher"
 _JOB_HANDLE = None
+_MUTEX_HANDLE = None
+_LOCK_FD = None
 
 
 def _python_exe() -> Path:
@@ -49,6 +53,13 @@ def _python_exe() -> Path:
     if candidate.is_file():
         return candidate
     return Path(sys.executable)
+
+
+def _pythonw_exe() -> Path:
+    candidate = APP_ROOT / "python" / "pythonw.exe"
+    if candidate.is_file():
+        return candidate
+    return _python_exe()
 
 
 def _state_path() -> Path:
@@ -128,31 +139,34 @@ def pid_alive(pid: int | None) -> bool:
             return False
 
 
-def _cmdline_text(pid: int) -> str:
+def _cmdline_args(pid: int) -> list[str]:
     try:
         import psutil
 
-        proc = psutil.Process(pid)
-        parts = proc.cmdline() or []
-        exe = ""
-        try:
-            exe = proc.exe() or ""
-        except psutil.Error:
-            pass
-        return " ".join([exe, *parts]).lower()
+        return list(psutil.Process(pid).cmdline() or [])
     except Exception:
-        return ""
+        return []
+
+
+def _arg_matches(arg: str, expected: Path) -> bool:
+    try:
+        return Path(arg).resolve() == expected.resolve()
+    except OSError:
+        return os.path.normcase(os.path.abspath(arg)) == os.path.normcase(str(expected))
 
 
 def is_quantdesk_server(pid: int | None) -> bool:
     if not pid or not pid_alive(pid):
         return False
-    text = _cmdline_text(int(pid))
-    install = str(APP_ROOT).lower()
-    python_dir = str(APP_ROOT / "python").lower()
-    if install not in text and python_dir not in text:
+    expected = APP_ROOT / "app_main.py"
+    return any(_arg_matches(arg, expected) for arg in _cmdline_args(int(pid)))
+
+
+def is_quantdesk_launcher(pid: int | None) -> bool:
+    if not pid or not pid_alive(pid):
         return False
-    return "streamlit" in text or "app_main.py" in text
+    expected = DESKTOP_DIR / "launcher.py"
+    return any(_arg_matches(arg, expected) for arg in _cmdline_args(int(pid)))
 
 
 def port_free(port: int) -> bool:
@@ -174,7 +188,9 @@ def health_ok(port: int, timeout: float = 2.0) -> bool:
         return False
 
 
-def wait_for_health(port: int, seconds: int = 90) -> bool:
+def wait_for_health(port: int, seconds: int | None = None) -> bool:
+    if seconds is None:
+        seconds = HEALTH_WAIT_SECONDS
     deadline = time.time() + seconds
     while time.time() < deadline:
         if health_ok(port):
@@ -202,28 +218,83 @@ def listener_pid(port: int) -> int | None:
     return None
 
 
+def existing_quantdesk_server() -> tuple[int, int] | None:
+    """Return a verified QuantDesk server even if health is not ready yet."""
+    state = read_state()
+    pid = state.get("pid")
+    port = int(state.get("port") or DEFAULT_PORT)
+    if is_quantdesk_server(pid):
+        return int(pid), port
+    listen = listener_pid(DEFAULT_PORT)
+    if listen and is_quantdesk_server(listen):
+        return int(listen), DEFAULT_PORT
+    return None
+
+
 def port_held_by_quantdesk(port: int) -> bool:
     pid = listener_pid(port)
     if pid and is_quantdesk_server(pid):
         return True
     state = read_state()
-    return bool(
-        int(state.get("port") or 0) == port
-        and is_quantdesk_server(state.get("pid"))
-        and health_ok(port)
-    )
+    return int(state.get("port") or 0) == port and is_quantdesk_server(state.get("pid"))
 
 
-def already_running() -> tuple[int, int] | None:
-    state = read_state()
-    pid = state.get("pid")
-    port = int(state.get("port") or 0)
-    if port and health_ok(port) and is_quantdesk_server(pid):
-        return int(pid), port
-    listen = listener_pid(DEFAULT_PORT)
-    if listen and is_quantdesk_server(listen) and health_ok(DEFAULT_PORT):
-        return int(listen), DEFAULT_PORT
-    return None
+class StartupLock:
+    """Serialize launcher startup so a second click cannot start another server."""
+
+    def __enter__(self) -> "StartupLock":
+        global _MUTEX_HANDLE, _LOCK_FD
+        if os.name == "nt":
+            import ctypes
+            from ctypes import wintypes
+
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            kernel32.CreateMutexW.restype = wintypes.HANDLE
+            kernel32.CreateMutexW.argtypes = [
+                wintypes.LPVOID,
+                wintypes.BOOL,
+                wintypes.LPCWSTR,
+            ]
+            kernel32.WaitForSingleObject.restype = wintypes.DWORD
+            kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+            handle = kernel32.CreateMutexW(None, False, MUTEX_NAME)
+            if not handle:
+                raise RuntimeError("Could not create the QuantDesk startup lock.")
+            wait = kernel32.WaitForSingleObject(handle, 120000)
+            if wait not in (0, 0x00000080):
+                kernel32.CloseHandle(handle)
+                raise RuntimeError("Timed out waiting for QuantDesk startup.")
+            _MUTEX_HANDLE = handle
+            return self
+        import fcntl
+
+        path = runtime_dir() / "startup.lock"
+        fd = os.open(str(path), os.O_CREAT | os.O_RDWR, 0o644)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        _LOCK_FD = fd
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        global _MUTEX_HANDLE, _LOCK_FD
+        if os.name == "nt" and _MUTEX_HANDLE:
+            import ctypes
+            from ctypes import wintypes
+
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            kernel32.ReleaseMutex.restype = wintypes.BOOL
+            kernel32.ReleaseMutex.argtypes = [wintypes.HANDLE]
+            kernel32.CloseHandle.restype = wintypes.BOOL
+            kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+            kernel32.ReleaseMutex(_MUTEX_HANDLE)
+            kernel32.CloseHandle(_MUTEX_HANDLE)
+            _MUTEX_HANDLE = None
+            return
+        if _LOCK_FD is not None:
+            import fcntl
+
+            fcntl.flock(_LOCK_FD, fcntl.LOCK_UN)
+            os.close(_LOCK_FD)
+            _LOCK_FD = None
 
 
 def _streamlit_env(userdata: Path) -> dict:
@@ -243,15 +314,31 @@ def _streamlit_env(userdata: Path) -> dict:
     return env
 
 
-def _assign_kill_on_close_job(pid: int) -> None:
+def _assign_kill_on_close_job(pid: int) -> bool:
     """If this launcher is killed, Windows closes the job and the server exits."""
     global _JOB_HANDLE
     if os.name != "nt":
-        return
+        return False
     import ctypes
     from ctypes import wintypes
 
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateJobObjectW.restype = wintypes.HANDLE
+    kernel32.CreateJobObjectW.argtypes = [wintypes.LPVOID, wintypes.LPCWSTR]
+    kernel32.SetInformationJobObject.restype = wintypes.BOOL
+    kernel32.SetInformationJobObject.argtypes = [
+        wintypes.HANDLE,
+        ctypes.c_int,
+        wintypes.LPVOID,
+        wintypes.DWORD,
+    ]
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel32.AssignProcessToJobObject.restype = wintypes.BOOL
+    kernel32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+    kernel32.CloseHandle.restype = wintypes.BOOL
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+
     job_object_extended_limit_information = 9
     job_object_limit_kill_on_job_close = 0x2000
     process_set_quota = 0x0100
@@ -293,7 +380,8 @@ def _assign_kill_on_close_job(pid: int) -> None:
 
     handle = kernel32.CreateJobObjectW(None, None)
     if not handle:
-        return
+        log("CreateJobObjectW failed; falling back to PID-watch shutdown")
+        return False
     info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
     info.BasicLimitInformation.LimitFlags = job_object_limit_kill_on_job_close
     if not kernel32.SetInformationJobObject(
@@ -303,7 +391,8 @@ def _assign_kill_on_close_job(pid: int) -> None:
         ctypes.sizeof(info),
     ):
         kernel32.CloseHandle(handle)
-        return
+        log("SetInformationJobObject failed; falling back to PID-watch shutdown")
+        return False
     proc = kernel32.OpenProcess(
         process_set_quota | process_terminate | process_set_information,
         False,
@@ -311,13 +400,48 @@ def _assign_kill_on_close_job(pid: int) -> None:
     )
     if not proc:
         kernel32.CloseHandle(handle)
-        return
+        log("OpenProcess for job object failed; falling back to PID-watch shutdown")
+        return False
     assigned = kernel32.AssignProcessToJobObject(handle, proc)
     kernel32.CloseHandle(proc)
     if not assigned:
         kernel32.CloseHandle(handle)
-        return
+        log("AssignProcessToJobObject failed; falling back to PID-watch shutdown")
+        return False
     _JOB_HANDLE = handle
+    return True
+
+
+def start_pid_watch(server_pid: int) -> None:
+    cmd = [
+        str(_pythonw_exe()),
+        str(DESKTOP_DIR / "launcher.py"),
+        "--watch-shutdown",
+        "--server-pid",
+        str(server_pid),
+        "--launcher-pid",
+        str(os.getpid()),
+    ]
+    kwargs: dict = {
+        "stdout": subprocess.DEVNULL,
+        "stderr": subprocess.DEVNULL,
+        "stdin": subprocess.DEVNULL,
+    }
+    if os.name == "nt":
+        kwargs["creationflags"] = CREATE_NO_WINDOW | DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+        kwargs["close_fds"] = False
+    subprocess.Popen(cmd, **kwargs)
+    log(f"Started PID-watch shutdown for server {server_pid}")
+
+
+def watch_shutdown(server_pid: int, launcher_pid: int) -> int:
+    while pid_alive(launcher_pid):
+        if not pid_alive(server_pid):
+            return 0
+        time.sleep(1)
+    if is_quantdesk_server(server_pid):
+        stop_pid(server_pid)
+    return 0
 
 
 def start_server(port: int, userdata: Path, detach: bool) -> subprocess.Popen:
@@ -351,7 +475,8 @@ def start_server(port: int, userdata: Path, detach: bool) -> subprocess.Popen:
     proc = subprocess.Popen(cmd, **kwargs)
     write_state({"pid": proc.pid, "port": port, "userdata": str(userdata)})
     if not detach:
-        _assign_kill_on_close_job(proc.pid)
+        if not _assign_kill_on_close_job(proc.pid):
+            start_pid_watch(proc.pid)
     log(f"Started Streamlit pid={proc.pid} port={port}")
     return proc
 
@@ -397,6 +522,19 @@ def stop_pid(pid: int | None) -> None:
                 os.kill(pid, 15)
             except OSError:
                 pass
+
+
+def stop_created_server(pid: int | None) -> None:
+    """Stop only the server this launcher started."""
+    if not pid:
+        return
+    stop_pid(pid)
+    state = read_state()
+    if state.get("pid") == pid:
+        userdata = Path(state["userdata"]) if state.get("userdata") else None
+        if userdata:
+            copy_install_files_back(APP_ROOT, userdata)
+        clear_state()
 
 
 def stop_edge_profile(profile: Path) -> None:
@@ -513,11 +651,27 @@ def watcher_alive() -> bool:
         pid = int(path.read_text(encoding="utf-8").strip())
     except (OSError, ValueError):
         return False
-    return pid_alive(pid)
+    return is_quantdesk_launcher(pid)
 
 
-def claim_watcher() -> None:
-    _watcher_path().write_text(str(os.getpid()), encoding="utf-8")
+def claim_watcher() -> bool:
+    path = _watcher_path()
+    payload = str(os.getpid()).encode("utf-8")
+    try:
+        fd = os.open(str(path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    except FileExistsError:
+        if watcher_alive():
+            return False
+        try:
+            path.unlink()
+        except OSError:
+            return False
+        return claim_watcher()
+    try:
+        os.write(fd, payload)
+    finally:
+        os.close(fd)
+    return True
 
 
 def release_watcher() -> None:
@@ -572,52 +726,53 @@ def prepare_uninstall_or_upgrade() -> None:
 
 
 def run_interactive(headless: bool, no_browser: bool) -> int:
-    userdata = prepare_userdata(APP_ROOT)
-    running = already_running()
-    if running:
-        _pid, port = running
-        log(f"QuantDesk already running on port {port}")
-        if headless or no_browser:
-            print(f"http://127.0.0.1:{port}")
-            return 0
-        mode = open_app_window(port)
-        if watcher_alive():
-            log("Another QuantDesk window watcher is already running")
-            return 0
-        claim_watcher()
-        try:
-            watch_until_closed(port, mode, userdata)
-        finally:
-            release_watcher()
-        return 0
+    leave_running = headless or no_browser
+    created_pid = None
+    proc = None
+    with StartupLock():
+        userdata = prepare_userdata(APP_ROOT)
+        existing = existing_quantdesk_server()
+        if existing:
+            _pid, port = existing
+            log(f"QuantDesk server pid={_pid} is starting or running on port {port}")
+        else:
+            if not port_free(DEFAULT_PORT) and not port_held_by_quantdesk(DEFAULT_PORT):
+                alert(
+                    "QuantDesk needs port 8501, but another program is already using it.\n\n"
+                    "Close that program, then open QuantDesk again.\n\n"
+                    "Upstox login expects http://localhost:8501."
+                )
+                return 1
+            port = DEFAULT_PORT
+            proc = start_server(port, userdata, detach=leave_running)
+            created_pid = proc.pid
 
-    if not port_free(DEFAULT_PORT) and not port_held_by_quantdesk(DEFAULT_PORT):
-        alert(
-            "QuantDesk needs port 8501, but another program is already using it.\n\n"
-            "Close that program, then open QuantDesk again.\n\n"
-            "Upstox login expects http://localhost:8501."
-        )
-        return 1
+        if not wait_for_health(port):
+            if created_pid is not None:
+                stop_created_server(created_pid)
+                alert(
+                    "QuantDesk started but the page did not become ready.\n\n"
+                    f"See the log file:\n{_log_path()}\n{runtime_dir() / 'streamlit.log'}"
+                )
+            else:
+                alert(
+                    "QuantDesk is already starting, but the page did not become ready.\n\n"
+                    "Wait a minute, then open QuantDesk again."
+                )
+            return 1
+        print(f"http://127.0.0.1:{port}")
+        if leave_running:
+            return 0
 
-    port = DEFAULT_PORT
-    proc = start_server(port, userdata, detach=headless)
-    if not wait_for_health(port):
-        stop_server()
-        alert(
-            "QuantDesk started but the page did not become ready.\n\n"
-            f"See the log file:\n{_log_path()}\n{runtime_dir() / 'streamlit.log'}"
-        )
-        return 1
-    print(f"http://127.0.0.1:{port}")
-    if headless or no_browser:
-        return 0
     mode = open_app_window(port)
-    claim_watcher()
+    if not claim_watcher():
+        log("Another QuantDesk window watcher is already running")
+        return 0
     try:
         watch_until_closed(port, mode, userdata)
     finally:
         release_watcher()
-    if proc.poll() is None:
+    if proc is not None and proc.poll() is None:
         stop_pid(proc.pid)
     return 0
 
@@ -630,12 +785,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--prepare-only", action="store_true", help="Create user-data links and seed defaults")
     parser.add_argument("--prepare-uninstall", action="store_true")
     parser.add_argument("--prepare-upgrade", action="store_true")
+    parser.add_argument("--watch-shutdown", action="store_true")
+    parser.add_argument("--server-pid", type=int)
+    parser.add_argument("--launcher-pid", type=int)
     args = parser.parse_args(argv)
 
-    if args.headless:
+    if args.headless or args.no_browser:
         os.environ["QUANTDESK_HEADLESS"] = "1"
 
     try:
+        if args.watch_shutdown:
+            return watch_shutdown(int(args.server_pid or 0), int(args.launcher_pid or 0))
         if args.stop:
             stop_server()
             return 0

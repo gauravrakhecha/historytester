@@ -12,9 +12,9 @@ QuantDesk opens in its own window on your computer.
 
 ## Install
 
-1. Download **QuantDesk-Setup.exe**.
-   - Until the first GitHub Release exists, open the repository on GitHub, click **Actions**, open the latest **Windows desktop installer** run, and download the **QuantDesk-Setup-10.4.0** artifact.
-   - After a release tag such as `v10.4.1` is pushed, the installer is also attached to that GitHub Release.
+1. Download the installer.
+   - Until the first GitHub Release exists, open the repository on GitHub, click **Actions**, open the latest **Windows desktop installer** run, and download the **QuantDesk-Setup-10.4.0** artifact. GitHub asks you to sign in, and the download is a ZIP file. Unzip it, then use **QuantDesk-Setup.exe** or **QuantDesk-Setup-10.4.0.exe**.
+   - After a release tag such as `v10.4.1` is pushed, the GitHub Release page gives a direct **.exe** download. You do not need to unzip that file.
 2. Double-click the file.
 3. If Windows SmartScreen says the PC was protected, click **More info**, then **Run anyway**. The installer is not code-signed yet, so Windows shows this warning.
 4. Click **Next**, then **Next**, then **Finish**. You do not need to allow administrator changes.

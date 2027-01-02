@@ -52,30 +52,32 @@ def test_env_copy_fallback_survives_unclean_exit_and_relaunch(copy_fallback):
 
     new_env = 'UPSTOX_API_KEY="new-key"\nUPSTOX_API_SECRET="new-secret"\n'
     (app_root / ".env").write_text(new_env, encoding="utf-8")
-    # Unclean exit: no sync_copied_files / stop_server.
 
     _prepare(app_root)
 
     assert "new-key" in (user / ".env").read_text(encoding="utf-8")
     assert "old-key" not in (user / ".env").read_text(encoding="utf-8")
     assert "new-key" in (app_root / ".env").read_text(encoding="utf-8")
+    backups = list((user / "backups").glob(".env.bak-*"))
+    assert len(backups) == 1
 
 
-def test_db_copy_fallback_survives_unclean_exit_and_relaunch(copy_fallback):
+def test_db_migrates_to_user_folder_without_install_copy(copy_fallback):
     app_root = copy_fallback / "app"
     app_root.mkdir()
     user = _prepare(app_root)
 
     (user / "quantdesk_data.db").write_bytes(b"OLD-DB-BYTES")
-    (app_root / "quantdesk_data.db").write_bytes(b"OLD-DB-BYTES")
     (app_root / "quantdesk_data.db").write_bytes(b"NEW-DB-BYTES-AFTER-SAVE")
+    (app_root / "quantdesk_data.db-wal").write_bytes(b"WAL")
 
     _prepare(app_root)
 
     assert (user / "quantdesk_data.db").read_bytes() == b"NEW-DB-BYTES-AFTER-SAVE"
-    install_db = app_root / "quantdesk_data.db"
-    assert install_db.exists()
-    assert install_db.read_bytes() == b"NEW-DB-BYTES-AFTER-SAVE"
+    assert (user / "quantdesk_data.db-wal").read_bytes() == b"WAL"
+    assert not (app_root / "quantdesk_data.db").exists()
+    assert not (app_root / "quantdesk_data.db-wal").exists()
+    assert os.environ["MODULAR_DB_FILE"] == str(user / "quantdesk_data.db")
 
 
 def test_identical_copy_can_be_replaced_without_backup_noise(copy_fallback):
@@ -89,7 +91,7 @@ def test_identical_copy_can_be_replaced_without_backup_noise(copy_fallback):
     _prepare(app_root)
 
     assert (user / ".env").read_text(encoding="utf-8") == payload
-    backups = list(user.glob(".env.bak-*")) + list(user.glob(".env.install-bak-*"))
+    backups = list((user / "backups").glob(".env*")) if (user / "backups").exists() else []
     assert backups == []
 
 

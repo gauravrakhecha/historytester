@@ -5,6 +5,10 @@ logs, ``.env``, and the master-contract cache at the install directory
 (``ROOT_DIR``). Docker solves this with symlinks into a volume. On Windows the
 launcher does the same with directory junctions (no admin) and file hard links
 or a short copy/sync fallback when a link cannot be created.
+
+The SQLite database is not copied into the install folder. The launcher sets
+``MODULAR_DB_FILE`` to the user-data path, which ``quantdesk.config`` already
+honours.
 """
 from __future__ import annotations
 
@@ -26,7 +30,9 @@ LINKED_DIRS = (
     ".master_cache",
     "services",
 )
-LINKED_FILES = (".env", "quantdesk_data.db")
+LINKED_FILES = (".env",)
+DB_UNIT = ("quantdesk_data.db", "quantdesk_data.db-wal", "quantdesk_data.db-shm")
+BACKUP_KEEP = 5
 
 FILE_ATTRIBUTE_REPARSE_POINT = 0x400
 INVALID_FILE_ATTRIBUTES = 0xFFFFFFFF
@@ -147,25 +153,36 @@ def _files_identical(left: Path, right: Path) -> bool:
         return False
 
 
-def _backup_file(path: Path, label: str) -> Path:
+def _prune_backups(userdata: Path, prefix: str) -> None:
+    folder = userdata / "backups"
+    if not folder.is_dir():
+        return
+    matches = sorted(folder.glob(f"{prefix}.*"), key=lambda p: p.stat().st_mtime, reverse=True)
+    for old in matches[BACKUP_KEEP:]:
+        try:
+            old.unlink()
+        except OSError:
+            pass
+
+
+def _backup_file(path: Path, userdata: Path, label: str) -> Path | None:
+    if not path.is_file():
+        return None
+    folder = userdata / "backups"
+    folder.mkdir(parents=True, exist_ok=True)
     stamp = time.strftime("%Y%m%d-%H%M%S")
-    backup = path.with_name(f"{path.name}.{label}-{stamp}")
+    backup = folder / f"{path.name}.{label}-{stamp}"
     suffix = 1
     while backup.exists():
-        backup = path.with_name(f"{path.name}.{label}-{stamp}-{suffix}")
+        backup = folder / f"{path.name}.{label}-{stamp}-{suffix}"
         suffix += 1
     shutil.copy2(path, backup)
+    _prune_backups(userdata, path.name)
     return backup
 
 
-def reconcile_copied_file(install_path: Path, user_path: Path) -> None:
-    """Keep the newest install/user copy before any relink or delete.
-
-    Copy fallback writes keys and DB rows to the install folder. After an
-    unclean exit those bytes may be newer than the user-folder copy. Never
-    drop an install-side regular file unless the user folder already has the
-    same content.
-    """
+def reconcile_copied_file(install_path: Path, user_path: Path, userdata: Path) -> None:
+    """Keep the newest install/user copy before any relink or delete."""
     install_regular = _is_regular_file(install_path)
     user_exists = user_path.is_file()
     if not install_regular:
@@ -188,30 +205,87 @@ def reconcile_copied_file(install_path: Path, user_path: Path) -> None:
     install_mtime = install_path.stat().st_mtime
     user_mtime = user_path.stat().st_mtime
     if install_mtime > user_mtime + 0.01:
-        _backup_file(user_path, "bak")
+        _backup_file(user_path, userdata, "bak")
         shutil.copy2(install_path, user_path)
         return
     if user_mtime > install_mtime + 0.01:
-        _backup_file(install_path, "install-bak")
+        _backup_file(install_path, userdata, "install-bak")
         return
 
-    # Same mtime, different content: keep both, and prefer the install copy
-    # because copy-fallback writes land there first.
-    _backup_file(user_path, "bak")
-    _backup_file(install_path, "install-bak")
+    _backup_file(user_path, userdata, "bak")
     shutil.copy2(install_path, user_path)
+
+
+def _unit_mtime(root: Path) -> float:
+    times = []
+    for name in DB_UNIT:
+        path = root / name
+        if path.exists() or is_link(path):
+            try:
+                times.append(path.stat().st_mtime)
+            except OSError:
+                pass
+    return max(times) if times else 0.0
+
+
+def _copy_db_unit(src_root: Path, dst_root: Path) -> None:
+    dst_root.mkdir(parents=True, exist_ok=True)
+    for name in DB_UNIT:
+        src = src_root / name
+        dst = dst_root / name
+        if src.exists() and not is_link(src):
+            shutil.copy2(src, dst)
+        elif dst.exists() and not src.exists():
+            try:
+                dst.unlink()
+            except OSError:
+                pass
+
+
+def reconcile_db_unit(app_root: Path, userdata: Path) -> None:
+    """Move leftover install-side SQLite files into the user folder as one unit."""
+    userdata.mkdir(parents=True, exist_ok=True)
+    install_regular = any(_is_regular_file(app_root / name) for name in DB_UNIT)
+    if not install_regular:
+        for name in DB_UNIT:
+            path = app_root / name
+            if is_link(path) or path.is_symlink():
+                _remove_link_or_empty(path)
+        return
+
+    user_db = userdata / "quantdesk_data.db"
+    install_db = app_root / "quantdesk_data.db"
+    if not user_db.exists():
+        _copy_db_unit(app_root, userdata)
+    elif _is_regular_file(install_db) and not _files_identical(install_db, user_db):
+        if _unit_mtime(app_root) >= _unit_mtime(userdata):
+            _backup_file(user_db, userdata, "bak")
+            _copy_db_unit(app_root, userdata)
+        else:
+            _backup_file(install_db, userdata, "install-bak")
+    elif _is_regular_file(install_db) and _files_identical(install_db, user_db):
+        pass
+    else:
+        _copy_db_unit(app_root, userdata)
+
+    user_ready = user_db.exists() and (
+        not _is_regular_file(install_db) or _files_identical(install_db, user_db)
+    )
+    if not user_ready:
+        return
+    for name in DB_UNIT:
+        path = app_root / name
+        if is_link(path) or path.is_symlink():
+            _remove_link_or_empty(path)
+        elif _is_regular_file(path):
+            path.unlink()
 
 
 def reconcile_copied_files(app_root: Path, userdata: Path) -> None:
     userdata.mkdir(parents=True, exist_ok=True)
     for name in LINKED_FILES:
-        reconcile_copied_file(app_root / name, userdata / name)
-        if name == "quantdesk_data.db":
-            for suffix in ("-wal", "-shm"):
-                reconcile_copied_file(
-                    app_root / f"{name}{suffix}",
-                    userdata / f"{name}{suffix}",
-                )
+        reconcile_copied_file(app_root / name, userdata / name, userdata)
+    reconcile_db_unit(app_root, userdata)
 
 
 def _migrate_dir(src: Path, dst: Path) -> None:
@@ -279,7 +353,7 @@ def _create_dir_link(link: Path, target: Path) -> None:
     os.symlink(str(target), str(link), target_is_directory=True)
 
 
-def _create_file_link(link: Path, target: Path) -> bool:
+def _create_file_link(link: Path, target: Path, userdata: Path) -> bool:
     target.parent.mkdir(parents=True, exist_ok=True)
     if not target.exists() and link.name == ".env":
         target.write_text("", encoding="utf-8")
@@ -291,16 +365,15 @@ def _create_file_link(link: Path, target: Path) -> bool:
             pass
         _remove_link_or_empty(link)
     elif _is_regular_file(link):
-        reconcile_copied_file(link, target)
+        reconcile_copied_file(link, target, userdata)
         if not target.exists():
             shutil.copy2(link, target)
         if not _files_identical(link, target):
-            _backup_file(link, "install-bak")
+            _backup_file(link, userdata, "install-bak")
             shutil.copy2(target, link)
         if _files_identical(link, target):
             link.unlink()
         else:
-            # Never delete an install copy whose bytes are not in the user folder.
             return False
     try:
         if target.exists():
@@ -335,19 +408,10 @@ def unlink_install_paths(app_root: Path) -> None:
             if user_copy.exists() and _files_identical(path, user_copy):
                 path.unlink()
             elif user_copy.exists():
-                reconcile_copied_file(path, user_copy)
+                reconcile_copied_file(path, user_copy, userdata)
                 if user_copy.exists() and _files_identical(path, user_copy):
                     path.unlink()
-        wal = app_root / "quantdesk_data.db-wal"
-        shm = app_root / "quantdesk_data.db-shm"
-        for extra in (wal, shm):
-            if extra.exists() and not is_link(extra):
-                user_extra = userdata / extra.name
-                if user_extra.exists() and _files_identical(extra, user_extra):
-                    try:
-                        extra.unlink()
-                    except OSError:
-                        pass
+    reconcile_db_unit(app_root, userdata)
 
 
 def _try_prepare(app_root: Path, userdata: Path) -> None:
@@ -366,7 +430,7 @@ def _try_prepare(app_root: Path, userdata: Path) -> None:
         src = app_root / name
         dst = userdata / name
         _migrate_file(src, dst)
-        _create_file_link(src, dst)
+        _create_file_link(src, dst, userdata)
 
 
 def prepare_userdata(app_root: Path) -> Path:
@@ -403,7 +467,7 @@ def prepare_userdata(app_root: Path) -> Path:
 
 
 def sync_copied_files(app_root: Path, userdata: Path) -> None:
-    """If .env or the DB could not be linked, copy the newer bytes both ways."""
+    """If .env could not be linked, copy the newer bytes both ways."""
     for name in LINKED_FILES:
         src = app_root / name
         dst = userdata / name
@@ -411,7 +475,7 @@ def sync_copied_files(app_root: Path, userdata: Path) -> None:
             if _is_regular_file(src) and dst.exists() and _files_identical(src, dst):
                 continue
             if _is_regular_file(src):
-                reconcile_copied_file(src, dst)
+                reconcile_copied_file(src, dst, userdata)
             if dst.exists() and (not src.exists() or _is_regular_file(src)):
                 try:
                     if src.exists() and os.path.samefile(src, dst):
