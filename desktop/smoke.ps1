@@ -16,6 +16,11 @@ function Assert-True($Condition, $Message) {
     Write-Host "[PASS] $Message"
 }
 
+function Assert-ExitZero($Message) {
+    if ($LASTEXITCODE -ne 0) { throw "$Message (exit $LASTEXITCODE)" }
+    Write-Host "[PASS] $Message"
+}
+
 $Version = Read-PyProjectVersion
 $Setup = Join-Path $PSScriptRoot "dist\QuantDesk-Setup-$Version.exe"
 $InstallDir = Join-Path $env:LOCALAPPDATA "Programs\QuantDesk"
@@ -41,6 +46,15 @@ Assert-True (Test-Path (Join-Path $UserData "strategies")) "Seeded strategies fo
 $seeded = @(Get-ChildItem (Join-Path $UserData "strategies") -Filter *.json -ErrorAction SilentlyContinue)
 Assert-True ($seeded.Count -gt 0) "Default strategies were seeded"
 
+Write-Host "=== seed synthetic dataset for verify_app.py ==="
+$env:PYTHONPATH = $InstallDir
+$env:QUANTDESK_APP_ROOT = $InstallDir
+$env:MODULAR_DB_FILE = Join-Path $UserData "quantdesk_data.db"
+$env:QUANTDESK_DATA_DIR = Join-Path $UserData "data"
+$env:QUANTDESK_DATALAKE_DIR = Join-Path $UserData "datalake"
+& $Py (Join-Path $RepoRoot "desktop\seed_smoke_data.py")
+Assert-ExitZero "Synthetic smoke dataset inserted"
+
 Write-Host "=== headless launcher health ==="
 & $Py $Launcher --headless --no-browser
 Assert-True ($LASTEXITCODE -eq 0) "Headless launcher exit code 0"
@@ -57,6 +71,10 @@ Assert-True ($health -and $health.StatusCode -eq 200) "Health endpoint HTTP 200"
 $homePage = Invoke-WebRequest -Uri "http://127.0.0.1:8501/" -UseBasicParsing -TimeoutSec 15
 Assert-True ($homePage.StatusCode -eq 200) "App root HTTP 200"
 
+Write-Host "=== stop server before verify_app.py ==="
+& $Py $Launcher --stop
+Start-Sleep -Seconds 2
+
 Write-Host "=== verify_app.py with embedded Python ==="
 $InstalledTests = Join-Path $InstallDir "tests"
 New-Item -ItemType Directory -Force -Path $InstalledTests | Out-Null
@@ -69,14 +87,16 @@ $env:STREAMLIT_BROWSER_GATHER_USAGE_STATS = "false"
 Push-Location $InstallDir
 try {
     & $Py (Join-Path $InstalledTests "verify_app.py")
-    Assert-True ($LASTEXITCODE -eq 0) "verify_app.py passed all pages"
+    Assert-ExitZero "verify_app.py passed all pages"
 } finally {
     Pop-Location
 }
 
 Write-Host "=== already-running reopen does not start a second server ==="
 & $Py $Launcher --headless --no-browser
-Assert-True ($LASTEXITCODE -eq 0) "Second headless launch exit code 0"
+Assert-ExitZero "Headless relaunch exit code 0"
+& $Py $Launcher --headless --no-browser
+Assert-ExitZero "Second headless launch exit code 0"
 $health2 = Invoke-WebRequest -Uri "http://127.0.0.1:8501/_stcore/health" -UseBasicParsing -TimeoutSec 5
 Assert-True ($health2.StatusCode -eq 200) "Health still 200 after second launch"
 

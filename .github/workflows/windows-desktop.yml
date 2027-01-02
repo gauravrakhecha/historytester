@@ -45,13 +45,14 @@ jobs:
         run: powershell -ExecutionPolicy Bypass -File desktop\smoke.ps1
 
       - name: Upload installer artifact
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: QuantDesk-Setup-${{ steps.version.outputs.version }}
           path: |
             desktop/dist/QuantDesk-Setup-${{ steps.version.outputs.version }}.exe
             desktop/dist/QuantDesk-Setup.exe
-          if-no-files-found: error
+          if-no-files-found: ignore
 
       - name: Collect smoke logs
         if: failure()
