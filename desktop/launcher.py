@@ -44,7 +44,6 @@ DEFAULT_PORT = 8501
 PORT_SCAN_END = 8549
 HEALTH_PATH = "/_stcore/health"
 HEALTH_WAIT_SECONDS = 90
-STATE_NAME = "state.json"
 MUTEX_NAME = "Local\\QuantDeskLauncher"
 _MUTEX_HANDLE = None
 _LOCK_FD = None
@@ -55,14 +54,6 @@ def _python_exe() -> Path:
     if candidate.is_file():
         return candidate
     return Path(sys.executable)
-
-
-def _state_path() -> Path:
-    return runtime_dir() / STATE_NAME
-
-
-def _state_path() -> Path:
-    return runtime_dir() / STATE_NAME
 
 
 def _log_path() -> Path:
@@ -187,12 +178,16 @@ def cmdline_is_this_server(pid: int) -> bool | None:
     args = _cmdline_args(pid)
     if not args:
         return None
-    expected = _norm((DESKTOP_DIR / "server.py").resolve())
+    expected = os.path.normcase(str((DESKTOP_DIR / "server.py").resolve()))
     for arg in args:
         resolved = _resolved_arg(pid, arg)
-        if resolved is not None and _norm(resolved) == expected:
-            return True
-        if expected in _norm(arg) or str(DESKTOP_DIR / "server.py") in arg:
+        if resolved is None:
+            continue
+        try:
+            actual = os.path.normcase(str(resolved.resolve()))
+        except OSError:
+            actual = os.path.normcase(str(resolved))
+        if actual == expected:
             return True
     return False
 
@@ -275,21 +270,30 @@ def _scan_server_listeners() -> tuple[int, int] | None:
     return None
 
 
+def _port_for_pid(pid: int) -> int | None:
+    for port in range(DEFAULT_PORT, PORT_SCAN_END + 1):
+        if listener_pid(port) == pid:
+            return port
+    return None
+
+
 def existing_quantdesk_server() -> tuple[int, int] | None:
     meta = read_state()
     pid = meta.get("pid")
     port = int(meta.get("port") or 0)
     if server_lock_held():
         if pid and classify_pid(pid) == "ours":
-            return int(pid), port or DEFAULT_PORT
+            found_port = port or _port_for_pid(int(pid))
+            if found_port:
+                return int(pid), int(found_port)
         scanned = _scan_server_listeners()
         if scanned:
             return scanned
-        if pid and pid_alive(pid) and port:
-            return int(pid), port
         return None
     if pid and is_quantdesk_server(pid):
-        return int(pid), port or DEFAULT_PORT
+        found_port = port or _port_for_pid(int(pid))
+        if found_port:
+            return int(pid), int(found_port)
     return _scan_server_listeners()
 
 
@@ -569,6 +573,7 @@ def run_interactive(headless: bool, no_browser: bool, stub_browser: bool) -> int
         existing = existing_quantdesk_server()
         if existing:
             _pid, port = existing
+            write_state({"pid": _pid, "port": port, "userdata": str(userdata)})
             log(f"QuantDesk server pid={_pid} is starting or running on port {port}")
         elif server_lock_held():
             error = (

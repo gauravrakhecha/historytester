@@ -240,7 +240,9 @@ def test_deleted_or_corrupt_state_still_finds_fallback_port_server(isolated_runt
         assert found is not None
         assert found[0] == holder.pid
         launcher.write_state({"pid": holder.pid, "port": 8504})
-        launcher._state_path().write_text("{not-json", encoding="utf-8")
+        from server_lock import meta_path
+
+        meta_path().write_text("{not-json", encoding="utf-8")
         found_again = launcher.existing_quantdesk_server()
         assert found_again is not None
         assert found_again[0] == holder.pid
@@ -276,15 +278,76 @@ def test_exe_access_denied_still_matches_cmdline(isolated_runtime, monkeypatch):
     assert launcher.classify_pid(42) == "ours"
 
 
+def _ephemeral_port() -> int:
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.bind(("127.0.0.1", 0))
+    port = int(sock.getsockname()[1])
+    sock.close()
+    return port
+
+
+def test_substring_server_py_decoys_are_foreign_and_not_stopped(isolated_runtime, tmp_path):
+    decoy_script = tmp_path / "decoy.py"
+    decoy_script.write_text("import time\ntime.sleep(60)\n", encoding="utf-8")
+    server_py = str((DESKTOP / "server.py").resolve())
+    note = subprocess.Popen(
+        [sys.executable, str(decoy_script), f"--note={server_py}"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    bak = subprocess.Popen(
+        [sys.executable, str(decoy_script), f"{server_py}.bak"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        assert launcher.classify_pid(note.pid) == "foreign"
+        assert launcher.classify_pid(bak.pid) == "foreign"
+        launcher.write_state({"pid": note.pid, "port": 8501, "userdata": str(isolated_runtime / "userdata")})
+        launcher.stop_server()
+        assert note.poll() is None
+        launcher.write_state({"pid": bak.pid, "port": 8501, "userdata": str(isolated_runtime / "userdata")})
+        launcher.stop_server()
+        assert bak.poll() is None
+    finally:
+        for proc in (note, bak):
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=5)
+
+
+def test_rediscovered_server_rewrites_state(isolated_runtime, tmp_path, monkeypatch):
+    port = _ephemeral_port()
+    holder = _hold_lock_process(tmp_path, port)
+    try:
+        deadline = time.time() + 5
+        while time.time() < deadline and not launcher.server_lock_held():
+            time.sleep(0.05)
+        launcher.clear_state()
+        monkeypatch.setattr(launcher, "prepare_userdata", lambda _root: isolated_runtime / "userdata")
+        monkeypatch.setattr(launcher, "health_ok", lambda _port, timeout=2.0: True)
+        monkeypatch.setattr(launcher, "open_app_window", lambda _port: None)
+        monkeypatch.setattr(launcher, "DEFAULT_PORT", port)
+        monkeypatch.setattr(launcher, "PORT_SCAN_END", port)
+        assert launcher.run_interactive(True, True, True) == 0
+        state = launcher.read_state()
+        assert state.get("pid") == holder.pid
+        assert int(state.get("port")) == port
+    finally:
+        if holder.poll() is None:
+            holder.kill()
+            holder.wait(timeout=5)
+
+
 def test_two_server_lock_starts_keep_one_holder(isolated_runtime, tmp_path):
-    first = _hold_lock_process(tmp_path, 8501)
+    first = _hold_lock_process(tmp_path, _ephemeral_port())
     second = None
     try:
         deadline = time.time() + 5
         while time.time() < deadline and not launcher.server_lock_held():
             time.sleep(0.05)
         assert launcher.server_lock_held()
-        second = _hold_lock_process(tmp_path, 8502)
+        second = _hold_lock_process(tmp_path, _ephemeral_port())
         second.wait(timeout=5)
         assert second.returncode == 0
         assert first.poll() is None
