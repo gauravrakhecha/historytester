@@ -86,7 +86,7 @@ Write-Host "Installing pinned Windows dependencies"
 if ($LASTEXITCODE -ne 0) { throw "Dependency install failed" }
 
 Write-Host "Verifying imports"
-& $Py -c "import streamlit, pandas, numpy, xgboost, sklearn, duckdb, pandas_ta, pyportfolioopt; import vectorbt; print('vectorbt', vectorbt.__version__)"
+& $Py -c "import streamlit, pandas, numpy, xgboost, sklearn, duckdb, pandas_ta, pypfopt; import vectorbt; print('vectorbt', vectorbt.__version__)"
 if ($LASTEXITCODE -ne 0) { throw "Import smoke check failed" }
 
 Write-Host "Copying application files"
