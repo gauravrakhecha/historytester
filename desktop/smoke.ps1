@@ -1,0 +1,114 @@
+# Silent install, health check, UI verify, upgrade persistence, uninstall-keep-data.
+$ErrorActionPreference = "Stop"
+$RepoRoot = Split-Path -Parent $PSScriptRoot
+Set-Location $RepoRoot
+
+function Read-PyProjectVersion {
+    $text = Get-Content -Raw (Join-Path $RepoRoot "pyproject.toml")
+    if ($text -match '(?m)^version\s*=\s*"([^"]+)"') {
+        return $Matches[1]
+    }
+    throw "Could not read version from pyproject.toml"
+}
+
+function Assert-True($Condition, $Message) {
+    if (-not $Condition) { throw $Message }
+    Write-Host "[PASS] $Message"
+}
+
+$Version = Read-PyProjectVersion
+$Setup = Join-Path $PSScriptRoot "dist\QuantDesk-Setup-$Version.exe"
+$InstallDir = Join-Path $env:LOCALAPPDATA "Programs\QuantDesk"
+$UserData = Join-Path $env:USERPROFILE "Documents\QuantDesk"
+$Py = Join-Path $InstallDir "python\python.exe"
+$Launcher = Join-Path $InstallDir "desktop\launcher.py"
+
+Assert-True (Test-Path $Setup) "Installer exists: $Setup"
+Write-Host ("Installer size bytes: " + (Get-Item $Setup).Length)
+
+Write-Host "=== silent install ==="
+$InstallLog = Join-Path $env:TEMP "quantdesk-install.log"
+$p = Start-Process -FilePath $Setup -ArgumentList "/VERYSILENT","/CURRENTUSER","/NORESTART","/LOG=$InstallLog" -Wait -PassThru
+Assert-True ($p.ExitCode -eq 0) "Silent install exit code 0"
+Assert-True (Test-Path $Py) "Embedded Python installed"
+Assert-True (Test-Path (Join-Path $InstallDir "app_main.py")) "app_main.py installed"
+
+Write-Host "=== prepare user data ==="
+& $Py $Launcher --prepare-only
+Assert-True ($LASTEXITCODE -eq 0) "prepare-only succeeded"
+Assert-True (Test-Path $UserData) "User data folder exists at $UserData"
+Assert-True (Test-Path (Join-Path $UserData "strategies")) "Seeded strategies folder"
+$seeded = @(Get-ChildItem (Join-Path $UserData "strategies") -Filter *.json -ErrorAction SilentlyContinue)
+Assert-True ($seeded.Count -gt 0) "Default strategies were seeded"
+
+Write-Host "=== headless launcher health ==="
+& $Py $Launcher --headless --no-browser
+Assert-True ($LASTEXITCODE -eq 0) "Headless launcher exit code 0"
+$health = $null
+for ($i = 0; $i -lt 40; $i++) {
+    try {
+        $health = Invoke-WebRequest -Uri "http://127.0.0.1:8501/_stcore/health" -UseBasicParsing -TimeoutSec 3
+        if ($health.StatusCode -eq 200) { break }
+    } catch {
+        Start-Sleep -Seconds 2
+    }
+}
+Assert-True ($health -and $health.StatusCode -eq 200) "Health endpoint HTTP 200"
+$homePage = Invoke-WebRequest -Uri "http://127.0.0.1:8501/" -UseBasicParsing -TimeoutSec 15
+Assert-True ($homePage.StatusCode -eq 200) "App root HTTP 200"
+
+Write-Host "=== verify_app.py with embedded Python ==="
+$InstalledTests = Join-Path $InstallDir "tests"
+New-Item -ItemType Directory -Force -Path $InstalledTests | Out-Null
+Copy-Item (Join-Path $RepoRoot "tests\verify_app.py") (Join-Path $InstalledTests "verify_app.py") -Force
+$env:PYTHONPATH = $InstallDir
+$env:MODULAR_DB_FILE = Join-Path $UserData "quantdesk_data.db"
+$env:QUANTDESK_DATA_DIR = Join-Path $UserData "data"
+$env:QUANTDESK_DATALAKE_DIR = Join-Path $UserData "datalake"
+$env:STREAMLIT_BROWSER_GATHER_USAGE_STATS = "false"
+Push-Location $InstallDir
+try {
+    & $Py (Join-Path $InstalledTests "verify_app.py")
+    Assert-True ($LASTEXITCODE -eq 0) "verify_app.py passed all pages"
+} finally {
+    Pop-Location
+}
+
+Write-Host "=== already-running reopen does not start a second server ==="
+& $Py $Launcher --headless --no-browser
+Assert-True ($LASTEXITCODE -eq 0) "Second headless launch exit code 0"
+$health2 = Invoke-WebRequest -Uri "http://127.0.0.1:8501/_stcore/health" -UseBasicParsing -TimeoutSec 5
+Assert-True ($health2.StatusCode -eq 200) "Health still 200 after second launch"
+
+Write-Host "=== write marker and dummy .env ==="
+$Marker = Join-Path $UserData "ci-upgrade-marker.txt"
+Set-Content -Path $Marker -Value "quantdesk-ci-marker" -Encoding utf8
+$EnvFile = Join-Path $UserData ".env"
+Set-Content -Path $EnvFile -Value "UPSTOX_API_KEY=`"ci-saved-key`"`nUPSTOX_API_SECRET=`"ci-saved-secret`"`nUPSTOX_REDIRECT_URI=`"http://localhost:8501`"`n" -Encoding utf8
+Assert-True (Test-Path $Marker) "Marker written to user data"
+Assert-True ((Get-Content -Raw $EnvFile) -match "ci-saved-key") "Dummy .env written"
+
+Write-Host "=== stop server before upgrade ==="
+& $Py $Launcher --stop
+Start-Sleep -Seconds 2
+
+Write-Host "=== reinstall / upgrade ==="
+$p = Start-Process -FilePath $Setup -ArgumentList "/VERYSILENT","/CURRENTUSER","/NORESTART","/LOG=$InstallLog" -Wait -PassThru
+Assert-True ($p.ExitCode -eq 0) "Upgrade install exit code 0"
+& $Py $Launcher --prepare-only
+Assert-True (Test-Path $Marker) "Marker survived upgrade"
+Assert-True ((Get-Content -Raw $Marker) -match "quantdesk-ci-marker") "Marker contents survived upgrade"
+Assert-True ((Get-Content -Raw $EnvFile) -match "ci-saved-key") "Saved .env survived upgrade"
+Assert-True ((Get-Content -Raw $EnvFile) -match "ci-saved-secret") "Saved .env secret survived upgrade"
+
+Write-Host "=== uninstall keeping data ==="
+$Uninstaller = Get-ChildItem $InstallDir -Filter "unins*.exe" | Select-Object -First 1
+Assert-True ($null -ne $Uninstaller) "Uninstaller present"
+$p = Start-Process -FilePath $Uninstaller.FullName -ArgumentList "/VERYSILENT","/NORESTART" -Wait -PassThru
+Assert-True ($p.ExitCode -eq 0) "Silent uninstall exit code 0"
+Start-Sleep -Seconds 2
+Assert-True (-not (Test-Path (Join-Path $InstallDir "app_main.py"))) "App files removed after uninstall"
+Assert-True (Test-Path $Marker) "User data marker remains after uninstall"
+Assert-True ((Get-Content -Raw $EnvFile) -match "ci-saved-key") "Saved .env remains after uninstall"
+
+Write-Host "ALL WINDOWS DESKTOP SMOKE STEPS PASSED"

@@ -1,0 +1,88 @@
+# QuantDesk on Windows (one click, no Docker)
+
+This page is for someone who uses apps by clicking icons. You do not need Python, Docker, or the command line.
+
+QuantDesk opens in its own window on your computer.
+
+## What you need
+
+- A Windows 10 or Windows 11 PC
+- Internet for the first download of the installer
+- About 5 minutes the first time
+
+## Install
+
+1. Download **QuantDesk-Setup.exe** (or `QuantDesk-Setup-10.4.0.exe`) from the GitHub Release or from the latest Windows desktop workflow run.
+2. Double-click the file.
+3. If Windows SmartScreen says the PC was protected, click **More info**, then **Run anyway**. The installer is not code-signed yet, so Windows shows this warning.
+4. Click **Next**, then **Next**, then **Finish**. You do not need to allow administrator changes.
+5. Leave **Open QuantDesk** ticked if you want the app to start immediately.
+
+QuantDesk installs for your Windows user only, in:
+
+`C:\Users\YOURNAME\AppData\Local\Programs\QuantDesk`
+
+## Open QuantDesk
+
+Double-click the **QuantDesk** icon on the desktop or in the Start menu.
+
+The first open can take a minute while the app loads. Later opens are faster.
+
+If QuantDesk is already running, the icon just opens the window again. It does not start a second copy.
+
+## Stop QuantDesk
+
+Close the QuantDesk window. The app stops by itself.
+
+You can also open the Start menu and click **Stop QuantDesk**.
+
+## Where your data lives
+
+Your downloads, saved strategies, Pine scripts, plots, logs, and saved Upstox keys stay outside the program folder, usually here:
+
+`C:\Users\YOURNAME\Documents\QuantDesk`
+
+Updating or uninstalling QuantDesk does **not** delete this folder unless you choose to delete your data.
+
+If Documents cannot be used on your PC, QuantDesk stores the same files in:
+
+`C:\Users\YOURNAME\AppData\Local\QuantDesk\data`
+
+## Update
+
+1. Stop QuantDesk.
+2. Download the new **QuantDesk-Setup.exe**.
+3. Double-click it and click Next until Finish.
+
+Your Documents\QuantDesk folder and saved Upstox keys stay in place.
+
+## Uninstall
+
+1. Open Windows **Settings**.
+2. Open **Apps**.
+3. Find **QuantDesk** and choose **Uninstall**.
+4. When asked whether to delete your data, choose **No** to keep downloads, strategies, and saved keys.
+
+## Upstox login
+
+The usual Upstox redirect URI is:
+
+`http://localhost:8501`
+
+QuantDesk uses port 8501 when that port is free. If another program is already using 8501, QuantDesk picks the next free port. In that case, set the Upstox redirect URI to `http://localhost:PORT` using the port shown in the log, or close the other program and open QuantDesk again.
+
+## Troubleshooting
+
+**SmartScreen blocked the installer.** Click **More info**, then **Run anyway**.
+
+**The QuantDesk icon does nothing.** Wait one minute, then try again. If it still fails, open this log file and send it to the person who helps you with the computer:
+
+`C:\Users\YOURNAME\AppData\Local\QuantDesk\runtime\launcher.log`
+
+There is a second log next to it named `streamlit.log`.
+
+**Windows says a port is in use.** Close QuantDesk from the Start menu with **Stop QuantDesk**, then open it again.
+
+**The app window is blank.** Close it, click **Stop QuantDesk**, then open QuantDesk again.
+
+**You want Docker instead.** See [QUICKSTART_BEGINNER.md](QUICKSTART_BEGINNER.md) and [DOCKER.md](DOCKER.md). The one-click installer on this page does not use Docker.
