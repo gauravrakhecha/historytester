@@ -52,6 +52,8 @@ $env:QUANTDESK_APP_ROOT = $InstallDir
 $env:MODULAR_DB_FILE = Join-Path $UserData "quantdesk_data.db"
 $env:QUANTDESK_DATA_DIR = Join-Path $UserData "data"
 $env:QUANTDESK_DATALAKE_DIR = Join-Path $UserData "datalake"
+$env:PYTHONUTF8 = "1"
+$env:PYTHONIOENCODING = "utf-8"
 & $Py (Join-Path $RepoRoot "desktop\seed_smoke_data.py")
 Assert-ExitZero "Synthetic smoke dataset inserted"
 
@@ -84,6 +86,8 @@ $env:MODULAR_DB_FILE = Join-Path $UserData "quantdesk_data.db"
 $env:QUANTDESK_DATA_DIR = Join-Path $UserData "data"
 $env:QUANTDESK_DATALAKE_DIR = Join-Path $UserData "datalake"
 $env:STREAMLIT_BROWSER_GATHER_USAGE_STATS = "false"
+$env:PYTHONUTF8 = "1"
+$env:PYTHONIOENCODING = "utf-8"
 Push-Location $InstallDir
 try {
     & $Py (Join-Path $InstalledTests "verify_app.py")

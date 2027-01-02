@@ -185,6 +185,8 @@ def _streamlit_env(userdata: Path) -> dict:
     env["STREAMLIT_SERVER_HEADLESS"] = "true"
     env["STREAMLIT_SERVER_ADDRESS"] = "127.0.0.1"
     env["NUMBA_CACHE_DIR"] = str(runtime_dir() / "numba")
+    env.setdefault("PYTHONUTF8", "1")
+    env.setdefault("PYTHONIOENCODING", "utf-8")
     Path(env["NUMBA_CACHE_DIR"]).mkdir(parents=True, exist_ok=True)
     return env
 
