@@ -117,6 +117,25 @@ Assert-True ($health -and $health.StatusCode -eq 200) "Health endpoint HTTP 200"
 $homePage = Invoke-WebRequest -Uri "http://127.0.0.1:8501/" -UseBasicParsing -TimeoutSec 15
 Assert-True ($homePage.StatusCode -eq 200) "App root HTTP 200"
 
+Write-Host "=== relative app_main.py decoy is never stopped or reused ==="
+$DecoyScript = Join-Path $env:TEMP "quantdesk-decoy.py"
+Set-Content -Path $DecoyScript -Value "import time`ntime.sleep(180)`n" -Encoding utf8
+$Decoy = Start-Process -FilePath $Py -ArgumentList @($DecoyScript, "app_main.py") -WorkingDirectory $InstallDir -PassThru -WindowStyle Hidden
+Start-Sleep -Seconds 1
+Assert-True ($null -ne (Get-Process -Id $Decoy.Id -ErrorAction SilentlyContinue)) "Decoy process started"
+$SavedState = Get-Content -Raw $statePath
+$DecoyState = @{ pid = $Decoy.Id; port = 8501; userdata = $UserData } | ConvertTo-Json
+Set-Content -Path $statePath -Value $DecoyState -Encoding utf8
+& $Py $Launcher --stop
+Start-Sleep -Seconds 2
+Assert-True ($null -ne (Get-Process -Id $Decoy.Id -ErrorAction SilentlyContinue)) "Stop did not kill relative app_main.py decoy"
+Set-Content -Path $statePath -Value $SavedState -Encoding utf8
+& $Py $Launcher --headless --no-browser
+Assert-ExitZero "Launch after decoy check exit code 0"
+$state = Get-Content -Raw $statePath | ConvertFrom-Json
+Assert-True ([int]$state.pid -ne $Decoy.Id) "Launch did not reuse the decoy PID"
+Stop-Process -Id $Decoy.Id -Force -ErrorAction SilentlyContinue
+
 Write-Host "=== stop server before verify_app.py ==="
 & $Py $Launcher --stop
 Start-Sleep -Seconds 2
@@ -156,11 +175,11 @@ Set-Content -Path $EnvFile -Value "UPSTOX_API_KEY=`"ci-saved-key`"`nUPSTOX_API_S
 Assert-True (Test-Path $Marker) "Marker written to user data"
 Assert-True ((Get-Content -Raw $EnvFile) -match "ci-saved-key") "Dummy .env written"
 
-Write-Host "=== stop server before upgrade ==="
-& $Py $Launcher --stop
-Start-Sleep -Seconds 2
-
-Write-Host "=== reinstall / upgrade ==="
+Write-Host "=== upgrade while the server is running ==="
+& $Py $Launcher --headless --no-browser
+Assert-ExitZero "Headless launch before live upgrade exit code 0"
+$healthLive = Invoke-WebRequest -Uri "http://127.0.0.1:8501/_stcore/health" -UseBasicParsing -TimeoutSec 10
+Assert-True ($healthLive.StatusCode -eq 200) "Server is running before live upgrade"
 $p = Start-Process -FilePath $Setup -ArgumentList "/VERYSILENT","/CURRENTUSER","/NORESTART","/LOG=$InstallLog" -Wait -PassThru
 Assert-True ($p.ExitCode -eq 0) "Upgrade install exit code 0"
 & $Py $Launcher --prepare-only
@@ -171,7 +190,11 @@ Assert-True ((Get-Content -Raw $EnvFile) -match "ci-saved-secret") "Saved .env s
 Assert-True (Test-Path (Join-Path $UserData "strategies\ci.json")) "strategies\\ci.json survived upgrade"
 Assert-True (Test-Path (Join-Path $UserData "plots\ci-plot.txt")) "plots\\ci-plot.txt survived upgrade"
 
-Write-Host "=== uninstall keeping data ==="
+Write-Host "=== uninstall while the server is running ==="
+& $Py $Launcher --headless --no-browser
+Assert-ExitZero "Headless launch before live uninstall exit code 0"
+$healthUninstall = Invoke-WebRequest -Uri "http://127.0.0.1:8501/_stcore/health" -UseBasicParsing -TimeoutSec 10
+Assert-True ($healthUninstall.StatusCode -eq 200) "Server is running before live uninstall"
 $Uninstaller = Get-ChildItem $InstallDir -Filter "unins*.exe" | Select-Object -First 1
 Assert-True ($null -ne $Uninstaller) "Uninstaller present"
 $p = Start-Process -FilePath $Uninstaller.FullName -ArgumentList "/VERYSILENT","/NORESTART" -Wait -PassThru

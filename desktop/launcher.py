@@ -136,29 +136,75 @@ def _cmdline_args(pid: int) -> list[str]:
         return []
 
 
-def _arg_matches(arg: str, expected: Path) -> bool:
+def _norm(path: Path | str) -> str:
+    text = os.path.normcase(os.path.abspath(str(path)))
+    return text
+
+
+def _process_exe(pid: int) -> Path | None:
     try:
-        return Path(arg).resolve() == expected.resolve()
+        import psutil
+
+        return Path(psutil.Process(pid).exe()).resolve()
+    except Exception:
+        return None
+
+
+def _process_cwd(pid: int) -> Path | None:
+    try:
+        import psutil
+
+        return Path(psutil.Process(pid).cwd())
+    except Exception:
+        return None
+
+
+def _embedded_python_paths() -> set[str]:
+    paths = []
+    for name in ("python.exe", "pythonw.exe"):
+        candidate = APP_ROOT / "python" / name
+        if candidate.exists():
+            paths.append(_norm(candidate.resolve()))
+    if not paths:
+        paths.append(_norm(Path(sys.executable).resolve()))
+    return set(paths)
+
+
+def _resolved_arg(pid: int, arg: str) -> Path | None:
+    raw = Path(arg)
+    if not raw.is_absolute():
+        cwd = _process_cwd(pid)
+        if cwd is None:
+            return None
+        raw = cwd / raw
+    try:
+        return raw.resolve()
     except OSError:
-        return os.path.normcase(os.path.abspath(arg)) == os.path.normcase(str(expected))
+        return raw
 
 
 def is_quantdesk_server(pid: int | None) -> bool:
     if not pid or not pid_alive(pid):
         return False
-    args = _cmdline_args(int(pid))
-    expected = (APP_ROOT / "app_main.py", DESKTOP_DIR / "server.py")
-    return any(_arg_matches(arg, path) for arg in args for path in expected)
+    exe = _process_exe(int(pid))
+    if exe is None or _norm(exe.resolve()) not in _embedded_python_paths():
+        return False
+    expected = _norm((DESKTOP_DIR / "server.py").resolve())
+    for arg in _cmdline_args(int(pid)):
+        resolved = _resolved_arg(int(pid), arg)
+        if resolved is not None and _norm(resolved) == expected:
+            return True
+    return False
 
 
 def port_free(port: int) -> bool:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.settimeout(0.2)
         try:
-            sock.bind(("127.0.0.1", port))
+            sock.connect(("127.0.0.1", port))
         except OSError:
-            return False
-    return True
+            return True
+    return False
 
 
 def health_ok(port: int, timeout: float = 2.0) -> bool:
@@ -206,10 +252,28 @@ def existing_quantdesk_server() -> tuple[int, int] | None:
     port = int(state.get("port") or DEFAULT_PORT)
     if is_quantdesk_server(pid):
         return int(pid), port
-    listen = listener_pid(DEFAULT_PORT)
+    saved_port = int(state.get("port") or DEFAULT_PORT)
+    listen = listener_pid(saved_port)
     if listen and is_quantdesk_server(listen):
-        return int(listen), DEFAULT_PORT
+        return int(listen), saved_port
+    if saved_port != DEFAULT_PORT:
+        listen = listener_pid(DEFAULT_PORT)
+        if listen and is_quantdesk_server(listen):
+            return int(listen), DEFAULT_PORT
     return None
+
+
+def pick_port() -> int:
+    state = read_state()
+    saved = int(state.get("port") or 0)
+    if saved and (port_free(saved) or port_held_by_quantdesk(saved)):
+        return saved
+    if port_free(DEFAULT_PORT) or port_held_by_quantdesk(DEFAULT_PORT):
+        return DEFAULT_PORT
+    for port in range(DEFAULT_PORT + 1, DEFAULT_PORT + 50):
+        if port_free(port):
+            return port
+    raise RuntimeError("No free localhost port was found for QuantDesk.")
 
 
 def port_held_by_quantdesk(port: int) -> bool:
@@ -256,7 +320,16 @@ class StartupLock:
 
         path = runtime_dir() / "startup.lock"
         fd = os.open(str(path), os.O_CREAT | os.O_RDWR, 0o644)
-        fcntl.flock(fd, fcntl.LOCK_EX)
+        deadline = time.time() + 120
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.time() >= deadline:
+                    os.close(fd)
+                    raise RuntimeError("Timed out waiting for QuantDesk startup.")
+                time.sleep(0.1)
         _LOCK_FD = fd
         return self
 
@@ -314,17 +387,17 @@ def start_server(port: int, userdata: Path) -> subprocess.Popen:
     return proc
 
 
-def stop_pid(pid: int | None) -> None:
+def stop_pid(pid: int | None) -> bool:
     if not pid:
-        return
+        return True
     if not is_quantdesk_server(pid):
         log(f"Refusing to stop pid {pid}: not a QuantDesk server process")
-        return
+        return False
     try:
         import psutil
 
         if not psutil.pid_exists(pid):
-            return
+            return True
         parent = psutil.Process(pid)
         children = parent.children(recursive=True)
         for child in children:
@@ -354,20 +427,33 @@ def stop_pid(pid: int | None) -> None:
             try:
                 os.kill(pid, 15)
             except OSError:
-                pass
+                return False
+    return not pid_alive(pid)
 
 
-def stop_server() -> None:
+def stop_server() -> bool:
     state = read_state()
-    stop_pid(state.get("pid"))
-    listen = listener_pid(int(state.get("port") or DEFAULT_PORT))
-    if listen and listen != state.get("pid"):
-        stop_pid(listen)
+    ok = True
+    pid = state.get("pid")
+    stopped: set[int] = set()
+    if pid and pid_alive(pid) and is_quantdesk_server(pid):
+        ok = stop_pid(pid) and ok
+        stopped.add(int(pid))
+    ports = {int(state.get("port") or DEFAULT_PORT), DEFAULT_PORT}
+    for port in ports:
+        listen = listener_pid(port)
+        if listen and listen not in stopped and is_quantdesk_server(listen):
+            ok = stop_pid(listen) and ok
+            stopped.add(int(listen))
+    if not ok:
+        log("Stop failed; leaving the state file in place")
+        return False
     userdata = Path(state["userdata"]) if state.get("userdata") else None
     if userdata:
         copy_install_files_back(APP_ROOT, userdata)
     clear_state()
     log("Stopped QuantDesk")
+    return True
 
 
 def edge_executable() -> Path | None:
@@ -413,7 +499,8 @@ def prepare_only() -> Path:
 
 
 def prepare_uninstall_or_upgrade() -> None:
-    stop_server()
+    if not stop_server():
+        raise RuntimeError("QuantDesk could not stop the running server.")
     unlink_install_paths(APP_ROOT)
     log("Unlinked install-folder data paths")
 
@@ -427,15 +514,14 @@ def run_interactive(headless: bool, no_browser: bool, stub_browser: bool) -> int
         if existing:
             _pid, port = existing
             log(f"QuantDesk server pid={_pid} is starting or running on port {port}")
-        elif not port_free(DEFAULT_PORT) and not port_held_by_quantdesk(DEFAULT_PORT):
-            error = (
-                "QuantDesk needs port 8501, but another program is already using it.\n\n"
-                "Close that program, then open QuantDesk again.\n\n"
-                "Upstox login expects http://localhost:8501."
-            )
         else:
-            start_server(DEFAULT_PORT, userdata)
-            port = DEFAULT_PORT
+            port = pick_port()
+            if port != DEFAULT_PORT:
+                log(
+                    f"Port {DEFAULT_PORT} is used by another program; "
+                    f"QuantDesk will use port {port}."
+                )
+            start_server(port, userdata)
 
         if error is None and not wait_for_health(port):
             error = (
@@ -470,10 +556,13 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         if args.stop:
-            stop_server()
+            with StartupLock():
+                if not stop_server():
+                    return 1
             return 0
         if args.prepare_uninstall or args.prepare_upgrade:
-            prepare_uninstall_or_upgrade()
+            with StartupLock():
+                prepare_uninstall_or_upgrade()
             return 0
         if args.prepare_only:
             path = prepare_only()

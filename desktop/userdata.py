@@ -249,30 +249,69 @@ def _sqlite_backup(src_path: Path, dst_path: Path) -> None:
         src.close()
 
 
+def _sqlite_integrity_ok(path: Path) -> bool:
+    import sqlite3
+
+    if not path.exists() or path.stat().st_size == 0:
+        return False
+    try:
+        conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        try:
+            row = conn.execute("PRAGMA integrity_check").fetchone()
+            return bool(row) and row[0] == "ok"
+        finally:
+            conn.close()
+    except Exception:
+        return False
+
+
+def _cleanup_migrating_files(userdata: Path) -> None:
+    for name in (
+        "quantdesk_data.db.migrating",
+        "quantdesk_data.db.migrating-wal",
+        "quantdesk_data.db.migrating-shm",
+    ):
+        path = userdata / name
+        if path.exists():
+            path.unlink()
+
+
+def _move_invalid_user_db(user_db: Path, userdata: Path) -> None:
+    backups = userdata / "backups"
+    backups.mkdir(parents=True, exist_ok=True)
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    dest = backups / f"quantdesk_data.db.invalid-{stamp}"
+    suffix = 1
+    while dest.exists():
+        dest = backups / f"quantdesk_data.db.invalid-{stamp}-{suffix}"
+        suffix += 1
+    user_db.rename(dest)
+    for side_suffix in ("-wal", "-shm"):
+        side = Path(str(user_db) + side_suffix)
+        if side.exists():
+            side.rename(Path(str(dest) + side_suffix))
+
+
 def migrate_install_db_once(app_root: Path, userdata: Path) -> None:
     """Copy an install-side DB into an empty user folder with a SQLite backup.
 
-    Never deletes the source. Renames it only after the copy opens and row
-    counts match. If anything fails, the source stays in place.
+    Never deletes the source. Renames it only after the copy opens, integrity
+    is ok, and row counts match. If anything fails, the source stays in place.
     """
-    import sqlite3
-
     userdata.mkdir(parents=True, exist_ok=True)
     user_db = userdata / "quantdesk_data.db"
     install_db = app_root / "quantdesk_data.db"
+    _cleanup_migrating_files(userdata)
+    if user_db.exists() and not _sqlite_integrity_ok(user_db):
+        _move_invalid_user_db(user_db, userdata)
     if user_db.exists() or not _is_regular_file(install_db):
         return
 
     tmp = userdata / "quantdesk_data.db.migrating"
-    if tmp.exists():
-        tmp.unlink()
     try:
         _sqlite_backup(install_db, tmp)
-        probe = sqlite3.connect(str(tmp))
-        try:
-            probe.execute("PRAGMA integrity_check").fetchone()
-        finally:
-            probe.close()
+        if not _sqlite_integrity_ok(tmp):
+            raise RuntimeError("Migrated database failed integrity_check.")
         if _sqlite_row_counts(install_db) != _sqlite_row_counts(tmp):
             raise RuntimeError("Migrated database row counts do not match the source.")
         os.replace(tmp, user_db)
@@ -281,14 +320,14 @@ def migrate_install_db_once(app_root: Path, userdata: Path) -> None:
         for suffix in ("-wal", "-shm"):
             side = app_root / f"quantdesk_data.db{suffix}"
             if side.exists():
-                side.rename(app_root / f"quantdesk_data.db{suffix}.migrated-{stamp}")
+                side.rename(app_root / f"quantdesk_data.db.migrated-{stamp}{suffix}")
     except Exception:
-        if tmp.exists():
-            tmp.unlink()
+        _cleanup_migrating_files(userdata)
         if user_db.exists() and not install_db.exists():
             # Rename already happened; nothing to undo.
             return
         raise
+    _cleanup_migrating_files(userdata)
 
 
 def reconcile_copied_files(app_root: Path, userdata: Path) -> None:
@@ -298,19 +337,22 @@ def reconcile_copied_files(app_root: Path, userdata: Path) -> None:
     migrate_install_db_once(app_root, userdata)
 
 
-def _migrate_dir(src: Path, dst: Path) -> None:
+def _migrate_dir(src: Path, dst: Path, userdata: Path) -> None:
     if is_link(src) or not src.exists():
         return
     dst.mkdir(parents=True, exist_ok=True)
-    if src.is_dir():
-        for child in src.iterdir():
-            target = dst / child.name
-            if not target.exists():
-                shutil.move(str(child), str(target))
-        try:
-            src.rmdir()
-        except OSError:
-            shutil.rmtree(src, ignore_errors=True)
+    if not src.is_dir():
+        return
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    conflict_root = userdata / "backups" / f"{src.name}-conflict-{stamp}"
+    for child in list(src.iterdir()):
+        target = dst / child.name
+        if not target.exists():
+            shutil.move(str(child), str(target))
+            continue
+        conflict_root.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(child), str(conflict_root / child.name))
+    src.rmdir()
 
 
 def _migrate_file(src: Path, dst: Path) -> None:
@@ -336,7 +378,10 @@ def _remove_link_or_empty(path: Path) -> None:
                 path.rmdir()
         return
     if path.is_dir():
-        shutil.rmtree(path)
+        try:
+            path.rmdir()
+        except OSError as exc:
+            raise OSError(f"Refusing to delete non-empty folder {path}") from exc
     else:
         path.unlink()
 
@@ -431,7 +476,9 @@ def _try_prepare(app_root: Path, userdata: Path) -> None:
         src = app_root / name
         dst = userdata / name
         dst.mkdir(parents=True, exist_ok=True)
-        _migrate_dir(src, dst)
+        _migrate_dir(src, dst, userdata)
+        if src.exists() and not is_link(src):
+            raise OSError(f"Could not move leftover files out of {src}")
         _create_dir_link(src, dst)
     env_path = userdata / ".env"
     if not env_path.exists():

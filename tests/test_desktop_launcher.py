@@ -1,6 +1,9 @@
 """Launcher lifecycle: one background server, Stop only kills a verified PID."""
 from __future__ import annotations
 
+import os
+import socket
+import subprocess
 import sys
 import threading
 import time
@@ -127,3 +130,82 @@ def test_stale_pid_of_unrelated_process_is_never_killed(isolated_runtime, monkey
     monkeypatch.setattr(launcher, "stop_pid", tracking_stop)
     launcher.stop_server()
     assert killed == []
+
+
+def _spawn_decoy(tmp_path: Path, relative_arg: str, cwd: Path) -> subprocess.Popen:
+    sleeper = tmp_path / "sleeper.py"
+    sleeper.write_text("import time\ntime.sleep(60)\n", encoding="utf-8")
+    return subprocess.Popen(
+        [sys.executable, str(sleeper), relative_arg],
+        cwd=str(cwd),
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+
+
+def test_relative_app_main_decoy_in_state_is_never_killed(isolated_runtime, tmp_path):
+    decoy = _spawn_decoy(tmp_path, "app_main.py", ROOT)
+    try:
+        launcher.write_state(
+            {"pid": decoy.pid, "port": 8501, "userdata": str(isolated_runtime / "userdata")}
+        )
+        assert launcher.is_quantdesk_server(decoy.pid) is False
+        launcher.stop_server()
+        assert decoy.poll() is None
+        assert launcher.existing_quantdesk_server() is None
+    finally:
+        decoy.kill()
+        decoy.wait(timeout=5)
+
+
+def test_relative_server_py_decoy_on_port_is_never_reused(isolated_runtime, tmp_path):
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "server.py").write_text("import time\ntime.sleep(60)\n", encoding="utf-8")
+    decoy = subprocess.Popen(
+        [sys.executable, "server.py"],
+        cwd=str(other),
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.bind(("127.0.0.1", 0))
+    sock.listen(1)
+    port = sock.getsockname()[1]
+    try:
+        launcher.write_state(
+            {"pid": decoy.pid, "port": port, "userdata": str(isolated_runtime / "userdata")}
+        )
+        assert launcher.is_quantdesk_server(decoy.pid) is False
+        launcher.stop_server()
+        assert decoy.poll() is None
+        assert launcher.existing_quantdesk_server() is None
+        assert launcher.port_held_by_quantdesk(port) is False
+    finally:
+        sock.close()
+        decoy.kill()
+        decoy.wait(timeout=5)
+
+
+def test_stop_failure_keeps_state_file(isolated_runtime, monkeypatch):
+    launcher.write_state({"pid": 88, "port": 8501, "userdata": str(isolated_runtime / "userdata")})
+    monkeypatch.setattr(launcher, "pid_alive", lambda pid: pid == 88)
+    monkeypatch.setattr(launcher, "is_quantdesk_server", lambda pid: pid == 88)
+    monkeypatch.setattr(launcher, "stop_pid", lambda pid: False)
+    monkeypatch.setattr(launcher, "listener_pid", lambda port: None)
+    assert launcher.stop_server() is False
+    assert launcher.read_state().get("pid") == 88
+
+
+def test_port_free_does_not_use_reuseaddr(monkeypatch):
+    seen = {}
+    real_socket = socket.socket
+
+    class TrackingSocket(real_socket):
+        def setsockopt(self, *args, **kwargs):
+            seen["setsockopt"] = args
+            return super().setsockopt(*args, **kwargs)
+
+    monkeypatch.setattr(launcher.socket, "socket", TrackingSocket)
+    launcher.port_free(1)
+    assert "setsockopt" not in seen

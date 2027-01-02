@@ -73,7 +73,7 @@ The usual Upstox redirect URI is:
 
 `http://localhost:8501`
 
-QuantDesk uses port 8501. If another program is already using 8501, QuantDesk asks you to close that program and open QuantDesk again. Upstox login expects `http://localhost:8501`.
+QuantDesk prefers port 8501. If another program is already using 8501, QuantDesk uses the next free port and opens that address, for example `http://localhost:8502`. Upstox login expects `http://localhost:8501`. If you use Upstox login, close the other program so QuantDesk can use 8501.
 
 ## Troubleshooting
 
@@ -85,7 +85,7 @@ QuantDesk uses port 8501. If another program is already using 8501, QuantDesk as
 
 There is a second log next to it named `streamlit.log`.
 
-**Windows says a port is in use.** Close QuantDesk from the Start menu with **Stop QuantDesk**, then open it again.
+**Windows says a port is in use.** Close the other program, or use the address QuantDesk opened. Then you can also click **Stop QuantDesk** and open QuantDesk again.
 
 **The app window is blank.** Close it, click **Stop QuantDesk**, then open QuantDesk again.
 
