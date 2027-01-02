@@ -31,7 +31,6 @@ LINKED_DIRS = (
     "services",
 )
 LINKED_FILES = (".env",)
-DB_UNIT = ("quantdesk_data.db", "quantdesk_data.db-wal", "quantdesk_data.db-shm")
 BACKUP_KEEP = 5
 
 FILE_ATTRIBUTE_REPARSE_POINT = 0x400
@@ -157,7 +156,7 @@ def _prune_backups(userdata: Path, prefix: str) -> None:
     folder = userdata / "backups"
     if not folder.is_dir():
         return
-    matches = sorted(folder.glob(f"{prefix}.*"), key=lambda p: p.stat().st_mtime, reverse=True)
+    matches = sorted(folder.glob(f"{prefix}.*"), key=lambda p: p.name, reverse=True)
     for old in matches[BACKUP_KEEP:]:
         try:
             old.unlink()
@@ -170,6 +169,9 @@ def _backup_file(path: Path, userdata: Path, label: str) -> Path | None:
         return None
     folder = userdata / "backups"
     folder.mkdir(parents=True, exist_ok=True)
+    for existing in folder.glob(f"{path.name}.*"):
+        if _files_identical(path, existing):
+            return existing
     stamp = time.strftime("%Y%m%d-%H%M%S")
     backup = folder / f"{path.name}.{label}-{stamp}"
     suffix = 1
@@ -216,76 +218,84 @@ def reconcile_copied_file(install_path: Path, user_path: Path, userdata: Path) -
     shutil.copy2(install_path, user_path)
 
 
-def _unit_mtime(root: Path) -> float:
-    times = []
-    for name in DB_UNIT:
-        path = root / name
-        if path.exists() or is_link(path):
-            try:
-                times.append(path.stat().st_mtime)
-            except OSError:
-                pass
-    return max(times) if times else 0.0
+def _sqlite_row_counts(path: Path) -> dict[str, int]:
+    import sqlite3
+
+    conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    try:
+        tables = [
+            row[0]
+            for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+            )
+        ]
+        counts = {}
+        for table in tables:
+            counts[table] = int(conn.execute(f'SELECT COUNT(*) FROM "{table}"').fetchone()[0])
+        return counts
+    finally:
+        conn.close()
 
 
-def _copy_db_unit(src_root: Path, dst_root: Path) -> None:
-    dst_root.mkdir(parents=True, exist_ok=True)
-    for name in DB_UNIT:
-        src = src_root / name
-        dst = dst_root / name
-        if src.exists() and not is_link(src):
-            shutil.copy2(src, dst)
-        elif dst.exists() and not src.exists():
-            try:
-                dst.unlink()
-            except OSError:
-                pass
+def _sqlite_backup(src_path: Path, dst_path: Path) -> None:
+    import sqlite3
+
+    src = sqlite3.connect(str(src_path))
+    dst = sqlite3.connect(str(dst_path))
+    try:
+        src.backup(dst)
+    finally:
+        dst.close()
+        src.close()
 
 
-def reconcile_db_unit(app_root: Path, userdata: Path) -> None:
-    """Move leftover install-side SQLite files into the user folder as one unit."""
+def migrate_install_db_once(app_root: Path, userdata: Path) -> None:
+    """Copy an install-side DB into an empty user folder with a SQLite backup.
+
+    Never deletes the source. Renames it only after the copy opens and row
+    counts match. If anything fails, the source stays in place.
+    """
+    import sqlite3
+
     userdata.mkdir(parents=True, exist_ok=True)
-    install_regular = any(_is_regular_file(app_root / name) for name in DB_UNIT)
-    if not install_regular:
-        for name in DB_UNIT:
-            path = app_root / name
-            if is_link(path) or path.is_symlink():
-                _remove_link_or_empty(path)
-        return
-
     user_db = userdata / "quantdesk_data.db"
     install_db = app_root / "quantdesk_data.db"
-    if not user_db.exists():
-        _copy_db_unit(app_root, userdata)
-    elif _is_regular_file(install_db) and not _files_identical(install_db, user_db):
-        if _unit_mtime(app_root) >= _unit_mtime(userdata):
-            _backup_file(user_db, userdata, "bak")
-            _copy_db_unit(app_root, userdata)
-        else:
-            _backup_file(install_db, userdata, "install-bak")
-    elif _is_regular_file(install_db) and _files_identical(install_db, user_db):
-        pass
-    else:
-        _copy_db_unit(app_root, userdata)
-
-    user_ready = user_db.exists() and (
-        not _is_regular_file(install_db) or _files_identical(install_db, user_db)
-    )
-    if not user_ready:
+    if user_db.exists() or not _is_regular_file(install_db):
         return
-    for name in DB_UNIT:
-        path = app_root / name
-        if is_link(path) or path.is_symlink():
-            _remove_link_or_empty(path)
-        elif _is_regular_file(path):
-            path.unlink()
+
+    tmp = userdata / "quantdesk_data.db.migrating"
+    if tmp.exists():
+        tmp.unlink()
+    try:
+        _sqlite_backup(install_db, tmp)
+        probe = sqlite3.connect(str(tmp))
+        try:
+            probe.execute("PRAGMA integrity_check").fetchone()
+        finally:
+            probe.close()
+        if _sqlite_row_counts(install_db) != _sqlite_row_counts(tmp):
+            raise RuntimeError("Migrated database row counts do not match the source.")
+        os.replace(tmp, user_db)
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        install_db.rename(app_root / f"quantdesk_data.db.migrated-{stamp}")
+        for suffix in ("-wal", "-shm"):
+            side = app_root / f"quantdesk_data.db{suffix}"
+            if side.exists():
+                side.rename(app_root / f"quantdesk_data.db{suffix}.migrated-{stamp}")
+    except Exception:
+        if tmp.exists():
+            tmp.unlink()
+        if user_db.exists() and not install_db.exists():
+            # Rename already happened; nothing to undo.
+            return
+        raise
 
 
 def reconcile_copied_files(app_root: Path, userdata: Path) -> None:
     userdata.mkdir(parents=True, exist_ok=True)
     for name in LINKED_FILES:
         reconcile_copied_file(app_root / name, userdata / name, userdata)
-    reconcile_db_unit(app_root, userdata)
+    migrate_install_db_once(app_root, userdata)
 
 
 def _migrate_dir(src: Path, dst: Path) -> None:
@@ -411,7 +421,7 @@ def unlink_install_paths(app_root: Path) -> None:
                 reconcile_copied_file(path, user_copy, userdata)
                 if user_copy.exists() and _files_identical(path, user_copy):
                     path.unlink()
-    reconcile_db_unit(app_root, userdata)
+    migrate_install_db_once(app_root, userdata)
 
 
 def _try_prepare(app_root: Path, userdata: Path) -> None:

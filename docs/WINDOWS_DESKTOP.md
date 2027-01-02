@@ -34,9 +34,11 @@ If QuantDesk is already running, the icon just opens the window again. It does n
 
 ## Stop QuantDesk
 
-Close the QuantDesk window. The app stops by itself.
+Closing the QuantDesk window does not stop the app. The app keeps running in the background so you can open it again quickly.
 
-You can also open the Start menu and click **Stop QuantDesk**.
+To stop it, open the Start menu and click **Stop QuantDesk**.
+
+If nobody uses QuantDesk for 30 minutes, it also stops by itself.
 
 ## Where your data lives
 

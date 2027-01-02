@@ -1,7 +1,8 @@
-"""Desktop userdata copy-fallback must not lose keys or the DB after an unclean exit."""
+"""Desktop userdata copy-fallback and one-time DB migration."""
 from __future__ import annotations
 
 import os
+import sqlite3
 import sys
 from pathlib import Path
 
@@ -19,7 +20,6 @@ import userdata  # noqa: E402
 
 @pytest.fixture()
 def copy_fallback(monkeypatch, tmp_path):
-    """Force the launcher onto the copy fallback used when links cannot be created."""
     real_symlink = os.symlink
 
     def fail_link(*_args, **_kwargs):
@@ -41,6 +41,16 @@ def _prepare(app_root: Path) -> Path:
     return userdata.prepare_userdata(app_root)
 
 
+def _make_wal_db(path: Path, note: str) -> sqlite3.Connection:
+    conn = sqlite3.connect(str(path))
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA wal_autocheckpoint=0")
+    conn.execute("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT)")
+    conn.execute("INSERT INTO settings(key, value) VALUES (?, ?)", ("note", note))
+    conn.commit()
+    return conn
+
+
 def test_env_copy_fallback_survives_unclean_exit_and_relaunch(copy_fallback):
     app_root = copy_fallback / "app"
     app_root.mkdir()
@@ -57,42 +67,68 @@ def test_env_copy_fallback_survives_unclean_exit_and_relaunch(copy_fallback):
 
     assert "new-key" in (user / ".env").read_text(encoding="utf-8")
     assert "old-key" not in (user / ".env").read_text(encoding="utf-8")
-    assert "new-key" in (app_root / ".env").read_text(encoding="utf-8")
     backups = list((user / "backups").glob(".env.bak-*"))
     assert len(backups) == 1
+    _prepare(app_root)
+    backups_again = list((user / "backups").glob(".env.bak-*"))
+    assert len(backups_again) == 1
 
 
-def test_db_migrates_to_user_folder_without_install_copy(copy_fallback):
+def test_wal_only_row_survives_one_time_migration(copy_fallback):
+    app_root = copy_fallback / "app"
+    app_root.mkdir()
+    user = copy_fallback / "userdata"
+    user.mkdir()
+    install_db = app_root / "quantdesk_data.db"
+    holder = _make_wal_db(install_db, "wal-row")
+    try:
+        _prepare(app_root)
+        dest = sqlite3.connect(str(user / "quantdesk_data.db"))
+        try:
+            value = dest.execute("SELECT value FROM settings WHERE key='note'").fetchone()[0]
+        finally:
+            dest.close()
+        assert value == "wal-row"
+        assert not install_db.exists()
+        migrated = list(app_root.glob("quantdesk_data.db.migrated-*"))
+        assert len(migrated) == 1
+    finally:
+        holder.close()
+
+
+def test_failed_migration_keeps_install_db(copy_fallback, monkeypatch):
+    app_root = copy_fallback / "app"
+    app_root.mkdir()
+    install_db = app_root / "quantdesk_data.db"
+    holder = _make_wal_db(install_db, "keep-me")
+    try:
+        def boom(*_args, **_kwargs):
+            raise sqlite3.Error("backup failed")
+
+        monkeypatch.setattr(userdata, "_sqlite_backup", boom)
+        with pytest.raises(sqlite3.Error):
+            userdata.migrate_install_db_once(app_root, copy_fallback / "userdata")
+        assert install_db.exists()
+        assert not list(app_root.glob("quantdesk_data.db.migrated-*"))
+        conn = sqlite3.connect(str(install_db))
+        try:
+            value = conn.execute("SELECT value FROM settings WHERE key='note'").fetchone()[0]
+        finally:
+            conn.close()
+        assert value == "keep-me"
+    finally:
+        holder.close()
+
+
+def test_existing_user_db_is_left_alone(copy_fallback):
     app_root = copy_fallback / "app"
     app_root.mkdir()
     user = _prepare(app_root)
-
-    (user / "quantdesk_data.db").write_bytes(b"OLD-DB-BYTES")
-    (app_root / "quantdesk_data.db").write_bytes(b"NEW-DB-BYTES-AFTER-SAVE")
-    (app_root / "quantdesk_data.db-wal").write_bytes(b"WAL")
-
+    (user / "quantdesk_data.db").write_bytes(b"USER-DB")
+    (app_root / "quantdesk_data.db").write_bytes(b"INSTALL-DB")
     _prepare(app_root)
-
-    assert (user / "quantdesk_data.db").read_bytes() == b"NEW-DB-BYTES-AFTER-SAVE"
-    assert (user / "quantdesk_data.db-wal").read_bytes() == b"WAL"
-    assert not (app_root / "quantdesk_data.db").exists()
-    assert not (app_root / "quantdesk_data.db-wal").exists()
-    assert os.environ["MODULAR_DB_FILE"] == str(user / "quantdesk_data.db")
-
-
-def test_identical_copy_can_be_replaced_without_backup_noise(copy_fallback):
-    app_root = copy_fallback / "app"
-    app_root.mkdir()
-    user = _prepare(app_root)
-    payload = 'UPSTOX_API_KEY="same"\n'
-    (user / ".env").write_text(payload, encoding="utf-8")
-    (app_root / ".env").write_text(payload, encoding="utf-8")
-
-    _prepare(app_root)
-
-    assert (user / ".env").read_text(encoding="utf-8") == payload
-    backups = list((user / "backups").glob(".env*")) if (user / "backups").exists() else []
-    assert backups == []
+    assert (user / "quantdesk_data.db").read_bytes() == b"USER-DB"
+    assert (app_root / "quantdesk_data.db").read_bytes() == b"INSTALL-DB"
 
 
 def test_is_link_detects_broken_symlink(tmp_path):

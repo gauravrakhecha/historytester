@@ -80,6 +80,27 @@ $env:PYTHONIOENCODING = "utf-8"
 & $Py (Join-Path $RepoRoot "desktop\seed_smoke_data.py")
 Assert-ExitZero "Synthetic smoke dataset inserted"
 
+Write-Host "=== concurrent interactive-style launches ==="
+$launchers = @()
+1..3 | ForEach-Object {
+    $launchers += Start-Process -FilePath $Py -ArgumentList @($Launcher, "--stub-browser") -PassThru -WindowStyle Hidden
+}
+$launchers | Wait-Process
+foreach ($proc in $launchers) {
+    $proc.Refresh()
+    Assert-True ($proc.ExitCode -eq 0) "Concurrent stub launch exit code 0"
+}
+$statePath = Join-Path $env:LOCALAPPDATA "QuantDesk\runtime\state.json"
+Assert-True (Test-Path $statePath) "Server state file exists"
+$state = Get-Content -Raw $statePath | ConvertFrom-Json
+$serverPid = [int]$state.pid
+Assert-True ($serverPid -gt 0) "Server PID recorded"
+$alive = Get-Process -Id $serverPid -ErrorAction SilentlyContinue
+Assert-True ($null -ne $alive) "Single server PID $serverPid is alive after concurrent launches"
+Start-Sleep -Seconds 2
+$aliveAgain = Get-Process -Id $serverPid -ErrorAction SilentlyContinue
+Assert-True ($null -ne $aliveAgain) "Server PID $serverPid stayed alive after launchers exited"
+
 Write-Host "=== headless launcher health ==="
 & $Py $Launcher --headless --no-browser
 Assert-True ($LASTEXITCODE -eq 0) "Headless launcher exit code 0"
